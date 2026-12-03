@@ -31,7 +31,19 @@ async function hc(args: string[], cwd: string) {
  return result;
 }
 
+async function waitForPiReady(address: string, cwd: string): Promise<void> {
+ const started = Date.now();
+ for (;;) {
+  const record = await hc(["get", "--json", address], cwd);
+  if (record.state === "finished") throw new Error(`Worker ${address} exited before Pi became ready.`);
+  if (record.status?.app === "pi" && ["idle", "done"].includes(record.status.state)) return;
+  if (Date.now() - started >= 30_000) throw new Error(`Worker ${address} did not become ready. Do not launch a duplicate.`);
+  await new Promise(resolve => setTimeout(resolve, 100));
+ }
+}
+
 export async function launchSubagent(input: LaunchOptions) {
+ const readySend = Boolean(input.keep && input.submit !== false);
  validateShellOptions(input.dissolve, input.init);
  const pi = resolveHarness(input.harness, input.piBinary);
  if (input.submit === false && !input.keep) throw new Error("submit=false requires keep=true.");
@@ -71,7 +83,7 @@ export async function launchSubagent(input: LaunchOptions) {
    let argv: string[];
    const resultFile = path.join(folder, "result.json");
    if (input.keep) {
-    const invocation = await withInit({ command: pi, args: [...(input.args ?? []), "--extension", fileURLToPath(new URL("./startup-prompt.ts", import.meta.url)), "--subagent-prompt-file", promptFile, "--subagent-prompt-mode", input.submit === false ? "stage" : "submit"] }, input.init, folder, initOptions);
+    const invocation = await withInit({ command: pi, args: [...(input.args ?? []), ...(readySend ? [] : ["--extension", fileURLToPath(new URL("./startup-prompt.ts", import.meta.url)), "--subagent-prompt-file", promptFile, "--subagent-prompt-mode", input.submit === false ? "stage" : "submit"])] }, input.init, folder, initOptions);
     argv = [invocation.command, ...invocation.args];
    } else {
     const runner = path.join(folder, "runner.cjs");
@@ -93,8 +105,13 @@ child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultFil
    // Presentation (including the initial tab name) is complete before init runs.
    await writeFile(gateFile, "ready", { mode: 0o600 });
    let output: { stdout?: string; stderr?: string; exitCode?: number | null; signal?: string | null } = {};
-   if (input.keep) await waitForStartupAck(terminalId!, promptFile, input.submit === false ? "stage" : "submit");
-   else for (;;) {
+   if (input.keep) {
+    if (readySend) {
+     await waitForPiReady(terminalId!, cwd);
+     const sent = await hc(["send", terminalId!, prompt], cwd);
+     if (sent.started !== true) throw new Error(`Worker ${terminalId}: task delivery was not confirmed (${JSON.stringify(sent)}). Do not resend automatically.`);
+    } else await waitForStartupAck(terminalId!, promptFile, "stage");
+   } else for (;;) {
     try { output = JSON.parse(await readFile(resultFile, "utf8")); break; }
     catch (error) {
      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
