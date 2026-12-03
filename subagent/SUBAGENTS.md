@@ -37,19 +37,33 @@ The system should support two launch modes, plus an explicit presentation toggle
 Keep the control surface simple. The extension should expose only the few tools needed for launching, inspecting, self-identifying, and removing observable subagents.
 
 ### 1. `subagent`
-Creates and starts a subagent.
+Creates and starts an independent peer unless an owner is explicitly supplied.
 
 #### Parameters
+- `max?: integer`
+  - Positive limit on active agents stationed in the resolved `cwd` (idle and background agents count). Omitted defaults to 1. Supply a larger integer explicitly to allow multiple agents in the same cwd.
+  - At capacity, throw `AGENT_LIMIT_REACHED` with existing agent references and tell the caller to message one of them instead.
+- `parent?: string`
+  - Omit for an unowned peer. Keep-mode uses `hc run --no-parent`, without ownership labels or parent-reporting instructions.
+  - Use `"self"` for an owned child of the current Herdr terminal, or supply a Herdr terminal address/name; Pi session IDs are not terminal addresses.
+  - Explicit ownership uses `hc run --parent <terminal>` and child/descendant listing follows that terminal relationship.
+  - One-shot work still returns output directly and exits; omitted parent records no owner but does not detach the short-lived OS process.
+  - Ownership label keys `parentId` and `subagent.parentId` are reserved.
 - `name?: string`
   - Optional stable display name.
   - If omitted, the system may generate one.
 - `cwd?: string`
   - Working directory for the child.
-  - Defaults to the parent’s current working directory.
+  - Defaults to the caller’s current working directory.
+  - Visible workers get a new tab in an existing local space for this folder; if none exists, create a named space for it with `focus: false`. Do not focus worker panes or select their tabs/spaces; leave the person's current work in the forefront. Confirm the worker pane before reporting success.
 - `prompt?: string`
   - Initial task prompt.
   - Required when `keep` is `false`.
   - Optional when `keep` is `true`.
+- `submit?: boolean`
+  - Defaults to `true`: submit the instructions through Pi's native message API to begin the task.
+  - `false` stages the instructions through Pi's editor API without submitting; requires `keep: true`.
+  - This controls submission, not whether the prompt asks for substantive work or standby.
 - `keep?: boolean`
   - Default: `false`.
   - `false` = self-closing one-shot form.
@@ -113,13 +127,22 @@ Lists subagents. Optionally narrow to the current session's children or a suppli
   - Returns changes after the given cursor when supported.
 - `includeFinished?: boolean`
   - Default: `true`.
-  - When `false`, only active children are returned.
+  - When `false`, only active children are returned (CLI `--active`).
+- `inactive?: boolean`
+  - When `true`, only stopped terminals are returned: `finished` or `failed` (CLI `--inactive`).
+- `status?: SubagentState[]`
+  - Match any collected display status: `running`, `idle`, `waiting`, `finished`, `failed`.
+  - CLI: repeat `--status`, e.g. `--status finished --status failed`.
+- `hidden?: boolean`
+  - Only terminals without a pane in the current App roster. An unavailable roster is an error for this filter.
+- Every filter is ANDed; the collected status group matches any selected status.
 - `descendants?: boolean`
   - Default: `false`.
   - When `true`, include nested children recursively.
 
 #### Returns
 An array of subagent records with at least:
+- `visible?` — current App pane membership; unknown when the roster is unavailable. CLI shows a `VISIBLE` column with `yes`, `no`, or `unknown`.
 - `id`
 - `name`
 - `state`

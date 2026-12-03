@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { truncateHead, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
 	agentSubagent as coreAgentSubagent,
@@ -12,8 +13,13 @@ import {
 	listSubagents as coreListSubagents,
 	resolveCurrentTerminalAddress,
 	rmSubagent as coreRmSubagent,
+	sweepSubagents as coreSweepSubagents,
 	sessionSubagent as coreSessionSubagent,
 } from "../../../subagent-core.ts";
+
+import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "../../../station.ts";
+import { waitForStartupAck } from "../../../startup-ack.ts";
+import { normalizeCwd } from "../../../paths.ts";
 
 const SUBAGENT_CHILD_ENV = "SUBAGENT_CHILD";
 const KEEP_PROMPT_HEADER = [
@@ -119,20 +125,19 @@ function buildKeepPromptBody(input: {
 		KEEP_PROMPT_HEADER,
 		"",
 		`Name: ${input.name}`,
-		`Parent session: ${input.parentId ?? "unknown"}`,
+		...(input.parentId ? [`Parent session: ${input.parentId}`] : ["Relationship: peer (no owner)"]),
 		`Working directory: ${input.cwd}`,
 		...(labelLines.length > 0 ? ["", "Labels:", ...labelLines] : []),
 		"",
 		"Intercom contract:",
 		"- The `intercom` tool is available in this session.",
 		"- Use `subagent_agent` with `self=true` first if you need to identify your own session before acting on it.",
-		"- Use `pi-intercom` to coordinate with your parent and any related sessions.",
-		input.parentId
-			? `- When you have an answer, send it to the parent session with: intercom({ action: \"send\", to: \"${input.parentId}\", message: \"...\" })`
-			: "- When you have an answer, send it back to your parent with `intercom({ action: \"send\", to: <parent session>, message: \"...\" })`.",
-		"- If you need clarification, ask through intercom instead of guessing.",
-		"- After reporting back, remain alive and idle for follow-up instead of exiting.",
-		"- Do not rely on terminal output alone; the parent expects the result over intercom.",
+		"- Use pi-intercom to coordinate with related sessions.",
+		...(input.parentId ? [
+			`- Report to your parent (${input.parentId}) over intercom. Use intercom list to find the Pi session at that Herdr terminal before sending.`,
+		] : ["- You are an independent peer, not an owned child. Follow the task's coordination instructions."]),
+		"- Ask through intercom when clarification is needed.",
+		"- Remain alive and idle for follow-up instead of exiting.",
 		"",
 		"Task:",
 		input.prompt.trim() || "Remain available for intercom follow-up.",
@@ -241,8 +246,8 @@ function terminalDetails(record: TerminalRecord): {
 	const state = getTerminalState(record);
 	const mode = getTerminalMode(record);
 	const cursor = String(getCurrentCursor(record));
-	const visible = record.notify !== false;
-	const background = record.notify === false ? true : undefined;
+	const visible = Boolean(record.labels?.["herdr.space"]);
+	const background = visible ? false : undefined;
 
 	return {
 		id: record.address,
@@ -258,7 +263,7 @@ function terminalDetails(record: TerminalRecord): {
 		exitCode: record.exit_code ?? undefined,
 		reason: record.reason ?? undefined,
 		cursor,
-		cwd: record.cwd,
+		cwd: record.cwd ? normalizeCwd(record.cwd) : undefined,
 		labels: record.labels,
 	};
 }
@@ -301,29 +306,6 @@ async function labelTerminal(address: string, labels: Record<string, string>): P
 	}
 }
 
-async function sendTerminalMessage(command: string, address: string, text: string, wait = true): Promise<{ stdout: string; stderr: string }> {
-	return await new Promise((resolve, reject) => {
-		const args = ["send", "--json", ...(wait ? ["--wait"] : []), address, text] as const;
-		const child = spawn(command, args, { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
-		let stdout = "";
-		let stderr = "";
-		child.stdout?.on("data", (chunk: Buffer | string) => {
-			stdout += chunk.toString();
-		});
-		child.stderr?.on("data", (chunk: Buffer | string) => {
-			stderr += chunk.toString();
-		});
-		child.on("error", reject);
-		child.on("close", (code) => {
-			if (code === 0) {
-				resolve({ stdout, stderr });
-				return;
-			}
-			reject(new Error(`hc send failed with exit code ${code ?? "unknown"}. ${stderr || stdout}`.trim()));
-		});
-	});
-}
-
 async function spawnInteractiveKeepSubagent(input: {
 	name: string;
 	prompt: string;
@@ -331,17 +313,22 @@ async function spawnInteractiveKeepSubagent(input: {
 	cleanup?: boolean;
 	hcBinary?: string;
 	noNotify?: boolean;
+	submit?: boolean;
 	parentId?: string;
 	labels?: Record<string, string>;
 }): Promise<{ address: string; command: string; args: string[]; code: number; stdout: string; stderr: string }> {
 	const command = input.hcBinary?.trim() || process.env.HERDR_HC_BINARY?.trim() || "hc";
-	const cwd = input.cwd?.trim() || process.cwd();
+	const cwd = normalizeCwd(input.cwd?.trim() || process.cwd());
+	if (!input.noNotify) await requireHerdrWindow();
+	const tempDir = await mkdtemp(path.join(os.tmpdir(), "subagent-startup-"));
+	const promptPath = path.join(tempDir, "prompt.md");
 	const args = [
 		"run",
 		"--json",
 		"--bg",
 		"--outlive-parent",
 		"--keep",
+		...(input.parentId ? ["--parent", input.parentId] : ["--no-parent"]),
 		...(input.noNotify ? ["--no-notify"] : []),
 		...(input.cleanup ? ["--rm"] : []),
 		"--name",
@@ -349,6 +336,9 @@ async function spawnInteractiveKeepSubagent(input: {
 		"--cwd",
 		cwd,
 		"pi",
+		"--extension", fileURLToPath(new URL("../../../startup-prompt.ts", import.meta.url)),
+		"--subagent-prompt-file", promptPath,
+		"--subagent-prompt-mode", input.submit === false ? "stage" : "submit",
 	] as const;
 
 	const promptBody = buildKeepPromptBody({
@@ -359,6 +349,7 @@ async function spawnInteractiveKeepSubagent(input: {
 		labels: input.labels,
 	});
 
+	await writeFile(promptPath, promptBody, { encoding: "utf8", mode: 0o600 });
 	return await new Promise((resolve, reject) => {
 		const child = spawn(command, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
@@ -380,20 +371,22 @@ async function spawnInteractiveKeepSubagent(input: {
 				if (!parsed.address) throw new Error(`Missing terminal address in hc output: ${stdout}`);
 
 				await labelTerminal(parsed.address, {
-					"subagent.parentId": input.parentId ?? "",
+					...(input.parentId ? { "subagent.parentId": input.parentId } : {}),
 					"subagent.name": input.name,
 					"subagent.mode": "keep",
 					...(input.labels ?? {}),
 				});
 
-				const sendResult = await sendTerminalMessage(command, parsed.address, promptBody, true);
+				if (!input.noNotify) await presentTerminal(parsed.address, cwd);
+				await waitForStartupAck(parsed.address, promptPath, input.submit === false ? "stage" : "submit");
+				await rm(tempDir, { recursive: true, force: true });
 				resolve({
 					address: parsed.address,
 					command,
 					args: [...args],
 					code: 0,
-					stdout: `${stdout}\n${sendResult.stdout}`.trim(),
-					stderr: [stderr, sendResult.stderr].filter(Boolean).join("\n"),
+					stdout,
+					stderr,
 				});
 			} catch (error) {
 				reject(error);
@@ -403,6 +396,7 @@ async function spawnInteractiveKeepSubagent(input: {
 }
 
 async function spawnVisibleHerdrAgent(input: {
+	submit?: boolean;
 	name: string;
 	prompt: string;
 	cwd?: string;
@@ -418,6 +412,7 @@ async function spawnVisibleHerdrAgent(input: {
 		cleanup: input.cleanup,
 		hcBinary: input.hcBinary,
 		noNotify: false,
+		submit: input.submit,
 		parentId: input.parentId,
 		labels: input.labels,
 	});
@@ -428,7 +423,9 @@ async function runPrintSubagent(options: {
 	name: string;
 	prompt: string;
 	labels?: Record<string, string>;
-}): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null; launch: { command: string; args: string[] } }> {
+	background?: boolean;
+	parentId?: string;
+}): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null; terminalId?: string; launch: { command: string; args: string[] } }> {
 	const tempDir = await mkdtemp(path.join(os.tmpdir(), "subagent-child-"));
 	const promptPath = path.join(tempDir, "prompt.md");
 	const labelLines = Object.entries(options.labels ?? {}).map(([key, value]) => `${key}: ${value}`);
@@ -447,36 +444,32 @@ async function runPrintSubagent(options: {
 	try {
 		await writeFile(promptPath, promptBody, { encoding: "utf8", mode: 0o600 });
 		const invocation = getPiInvocation(["-p", "--name", validateAgentName(options.name), `@${promptPath}`]);
-		const childEnv = {
-			...process.env,
-			[SUBAGENT_CHILD_ENV]: "1",
-		};
+		{
+			if (!options.background) await requireHerdrWindow();
+			const resultPath = path.join(tempDir, "result.json");
+			const runnerPath = path.join(tempDir, "runner.cjs");
+			await writeFile(runnerPath, `const {spawn}=require('node:child_process'); const fs=require('node:fs');
+const child=spawn(${JSON.stringify(invocation.command)},${JSON.stringify(invocation.args)}, {env:{...process.env,SUBAGENT_CHILD:'1'},stdio:['ignore','pipe','pipe']});
+let stdout='',stderr=''; child.stdout.on('data',c=>{stdout+=c;process.stdout.write(c)}); child.stderr.on('data',c=>{stderr+=c;process.stderr.write(c)});
+child.on('error',e=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({stdout,stderr:String(e),exitCode:1,signal:null}));process.exitCode=1});
+child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({stdout,stderr,exitCode,signal}));process.exitCode=exitCode||0});`);
+			const args = ["run", "--json", "--bg", "--keep", "--outlive-parent", ...(options.parentId ? ["--parent", options.parentId] : ["--no-parent"]), "--name", options.name, "--cwd", options.cwd, process.execPath, runnerPath];
+			const launched = await runHcJson<{ address: string }>(args);
+			await labelTerminal(launched.address, { ...options.labels, "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
+			if (!options.background) await presentTerminal(launched.address, options.cwd);
+			let output;
+			for (;;) {
+				try { output = JSON.parse(await readFile(resultPath, "utf8")); break; }
+				catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					const record = await getTerminalRecord(launched.address);
+					if (record.state === "finished") throw new Error(`Worker ${launched.address} exited without a result.`);
+					await new Promise(resolve => setTimeout(resolve, 100));
+				}
+			}
+			return { ...output, terminalId: launched.address, launch: { command: "hc", args } };
+		}
 
-		const result = await new Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-			const child = spawn(invocation.command, invocation.args, {
-				cwd: options.cwd,
-				env: childEnv,
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-
-			let stdout = "";
-			let stderr = "";
-
-			child.stdout.setEncoding("utf8");
-			child.stderr.setEncoding("utf8");
-			child.stdout.on("data", (chunk) => {
-				stdout += chunk;
-			});
-			child.stderr.on("data", (chunk) => {
-				stderr += chunk;
-			});
-			child.on("error", reject);
-			child.on("close", (exitCode, signal) => {
-				resolve({ stdout, stderr, exitCode, signal });
-			});
-		});
-
-		return { ...result, launch: { command: invocation.command, args: invocation.args } };
 	} finally {
 		await rm(tempDir, { recursive: true, force: true });
 	}
@@ -685,10 +678,11 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "subagent",
 		label: "Subagent",
-		description: "Launch a Subagent for a delegated task in Herdr App.",
+		executionMode: "sequential",
+		description: "Launch an independent peer by default, or an owned child with an explicit parent, in Herdr App.",
 		promptSnippet: "Launch a delegated Subagent for a one-shot or keep-mode task.",
 		promptGuidelines: [
-			"Use subagent when a task can be delegated to a separate Pi process and the parent should continue working.",
+			"Omit subagent parent for an independent peer; use parent=\"self\" for an owned child.",
 			"Use subagent with keep=false for disposable one-shot work.",
 			"Use subagent with keep=true when the work must remain inspectable in Herdr App and coordinate over pi-intercom.",
 			"Use subagent_agent with self=true to identify your own session before using interrupt, kill, or rm.",
@@ -696,9 +690,12 @@ export default function (pi: ExtensionAPI) {
 			"Use subagent to run work in Herdr App, not the herdr CLI/TUI.",
 		],
 		parameters: Type.Object({
+			max: Type.Optional(Type.Integer({ minimum: 1, description: "Maximum active agents allowed in the resolved cwd. If already reached, reject and message an existing agent instead. Defaults to 1 when omitted." })),
+			parent: Type.Optional(Type.String({ description: "Owner: self or a Herdr terminal address/name (not a Pi session ID). Omit for an unowned peer." })),
 			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
 			prompt: Type.Optional(Type.String({ description: "Initial task prompt." })),
+			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires keep=true." })),
 			keep: Type.Optional(Type.Boolean({ description: "Keep the subagent session around after the task finishes." })),
 			background: Type.Optional(Type.Boolean({ description: "Launch without Herdr-visible presentation. Defaults to false." })),
 			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata for Herdr App." }))),
@@ -706,14 +703,24 @@ export default function (pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
 
+			if (params.submit === false && !params.keep) throw new Error("submit=false requires keep=true so the staged prompt remains available.");
 			if (!params.prompt?.trim() && !params.keep) {
 				throw new Error("subagent requires a prompt when keep is false.");
 			}
 
-			const cwd = path.resolve(ctx.cwd, params.cwd ?? ".");
+			const cwd = normalizeCwd(params.cwd ?? ".", ctx.cwd);
+			return await withStationLock(cwd, async () => {
+			await checkCapacity(cwd, params.max);
 			const name = params.name?.trim() || makeDisplayName(params.prompt ?? "subagent");
-			const parentId = ctx.sessionManager.getSessionId();
-			const labels = params.labels ?? {};
+			if (params.parent !== undefined && !params.parent.trim()) throw new Error("parent must be self or a Herdr terminal reference; omit it for a peer.");
+			const parentId = params.parent === undefined ? undefined
+				: params.parent.trim() === "self" ? await resolveCurrentTerminalAddress()
+				: (await resolveTerminalRecord(params.parent.trim())).address;
+			const labels = { ...(params.labels ?? {}) };
+			delete labels.parentId;
+			delete labels["subagent.parentId"];
+			delete labels["herdr.space"];
+			delete labels["herdr.tab"];
 
 			if (params.keep) {
 				const background = params.background ?? false;
@@ -721,7 +728,9 @@ export default function (pi: ExtensionAPI) {
 					cwd,
 					name,
 					prompt: params.prompt ?? "",
-					labels: { parentId, ...labels },
+					noNotify: background,
+					submit: params.submit ?? true,
+					labels,
 					parentId,
 				});
 
@@ -740,7 +749,7 @@ export default function (pi: ExtensionAPI) {
 						displayCwd: formatDisplayPath(cwd),
 						sessionId: result.address,
 						terminalId: result.address,
-						labels: { parentId, ...labels },
+						labels,
 						launch: { command: result.command, args: result.args },
 						command: result.command,
 						args: result.args,
@@ -765,7 +774,7 @@ export default function (pi: ExtensionAPI) {
 						displayCwd: formatDisplayPath(cwd),
 						sessionId: result.address,
 						terminalId: result.address,
-						labels: { parentId, ...labels },
+						labels,
 						launch: { command: result.command, args: result.args },
 						command: result.command,
 						args: result.args,
@@ -776,7 +785,7 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			const outputState = await runPrintSubagent({ cwd, name, prompt: params.prompt ?? "", labels });
+			const outputState = await runPrintSubagent({ cwd, name, prompt: params.prompt ?? "", labels, background: params.background ?? false, parentId });
 			const output = outputState.stdout.trim();
 			const stderr = outputState.stderr.trim();
 			const ok = outputState.exitCode === 0 && outputState.signal === null;
@@ -802,6 +811,8 @@ export default function (pi: ExtensionAPI) {
 					state: "finished",
 					mode: "print",
 					keep: false,
+					terminalId: outputState.terminalId,
+					visible: !params.background,
 					background: params.background ?? false,
 					parentId,
 					cwd,
@@ -814,6 +825,7 @@ export default function (pi: ExtensionAPI) {
 					stdout: output || undefined,
 				},
 			};
+			});
 		},
 	});
 
@@ -852,20 +864,24 @@ export default function (pi: ExtensionAPI) {
 				self: Type.Optional(Type.Boolean({ description: "When true, list children of the current session." })),
 				since: Type.Optional(Type.String({ description: "Optional cursor for incremental listing." })),
 				includeFinished: Type.Optional(Type.Boolean({ description: "When false, only active children are returned." })),
+				inactive: Type.Optional(Type.Boolean({ description: "When true, only return stopped terminals (finished or failed). ANDed with all other filters." })),
+				status: Type.Optional(Type.Array(Type.Union([Type.Literal("running"), Type.Literal("idle"), Type.Literal("waiting"), Type.Literal("finished"), Type.Literal("failed")]), { description: "Return any of these display statuses; this group is ANDed with all other filters." })),
 				descendants: Type.Optional(Type.Boolean({ description: "When true, include nested children recursively." })),
+				hidden: Type.Optional(Type.Boolean({ description: "When true, only return terminals without a pane in the current Herdr App roster. All supplied filters are ANDed." })),
 			}),
 			async execute(_toolCallId, params, _signal, _onUpdate) {
-				const parentId = params.self
-					? await resolveCurrentTerminalAddress()
-					: params.parentId?.trim() && params.parentId.trim() !== "self"
-						? params.parentId.trim()
-						: undefined;
+				const selfId = params.self || params.parentId?.trim() === "self" ? await resolveCurrentTerminalAddress() : undefined;
+				const parentId = params.parentId?.trim() === "self" ? selfId : params.parentId?.trim();
+				const parentIds = [parentId, params.self ? selfId : undefined].filter((id): id is string => Boolean(id));
 				const result = await coreListSubagents({
-					parentId,
-				since: params.since,
-				includeFinished: params.includeFinished,
-				descendants: params.descendants,
-			});
+					parentIds,
+					since: params.since,
+					includeFinished: params.includeFinished,
+					inactive: params.inactive,
+					status: params.status,
+					descendants: params.descendants,
+					hidden: params.hidden,
+				});
 
 			return {
 				content: [{ type: "text", text: result.records.length > 0 ? result.records.map((record) => `${record.id} ${record.name} ${record.state}${record.keep ? " keep" : ""}${record.displayCwd ? ` ${record.displayCwd}` : ""}`).join("\n") : "(no subagents)" }],
@@ -906,6 +922,41 @@ export default function (pi: ExtensionAPI) {
 			return {
 				content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 				details: result,
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_sweep",
+		label: "Subagent Sweep",
+		description: "Collect agent receipts for all finished and failed terminals, then remove them regardless of visibility. Live terminals are untouched. Returns receipts and per-item removal results. Text is limited to 2000 lines or 50KB; larger results are saved to a file.",
+		promptSnippet: "Clean up all terminated subagents while returning their receipts.",
+		parameters: Type.Object({}),
+		outputSchema: Type.Object({
+			results: Type.Array(Type.Any()),
+			removed: Type.Integer(),
+			failed: Type.Integer(),
+		}),
+		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			const result = await coreSweepSubagents({
+				cwd: ctx.cwd,
+				currentSessionFile: ctx.sessionManager.getSessionFile(),
+				currentTerminalId: await resolveCurrentTerminalAddress(),
+			});
+			const fullText = JSON.stringify(result, null, 2);
+			const truncated = truncateHead(fullText);
+			let text = truncated.content;
+			if (truncated.truncated) {
+				const folder = await mkdtemp(path.join(os.tmpdir(), "subagent-sweep-"));
+				const file = path.join(folder, "receipts.json");
+				await writeFile(file, fullText, "utf8");
+				text += `\n[Output truncated. Full receipts: ${file}]`;
+			}
+			return {
+				content: [{ type: "text", text }],
+				details: result,
+				structuredContent: result,
+				isError: result.failed > 0,
 			};
 		},
 	});

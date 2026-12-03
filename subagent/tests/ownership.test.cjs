@@ -1,0 +1,212 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+const ts = require('../../node_modules/typescript');
+
+function harness(options = {}) {
+ const calls = [], tools = {}, prompts = [];
+ let presented = false, createdSpace = false;
+ const records = options.records ?? [{ address: 'owner', name: 'owner' }, { address: 'peer', parent: null }, { address: 'child', parent: 'owner' }, { address: 'grandchild', parent: 'child' }];
+ const spawn = (command, args) => {
+  calls.push(args);
+  if (command === 'herdr-app' && args[1] === 'space.new') createdSpace = true;
+  if (args[0] === 'label' && args.some(a => a.startsWith('herdr.space='))) presented = !options.missingPane;
+  const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stderr = new EventEmitter();
+  p.stdout.setEncoding = p.stderr.setEncoding = () => {};
+  p.stdin = { write() {}, end() {} };
+  process.nextTick(() => {
+   let data = '{}';
+   if (args[0] === 'run') {
+    data = JSON.stringify({ address: 'new-agent' });
+    if (args.includes('--subagent-prompt-file')) {
+     const file = args[args.indexOf('--subagent-prompt-file')+1];
+     const mode = args[args.indexOf('--subagent-prompt-mode')+1];
+     prompts.push({text:fs.readFileSync(file,'utf8'),mode});
+     fs.writeFileSync(file+'.ready',JSON.stringify({mode}));
+    }
+    if (args.at(-1).endsWith('runner.cjs')) fs.writeFileSync(require('node:path').join(require('node:path').dirname(args.at(-1)), 'result.json'), JSON.stringify({stdout:'one-shot result',stderr:'',exitCode:0,signal:null}));
+   }
+   if (args[0] === 'get') data = JSON.stringify(records.find(r => r.address === args.at(-1)) ?? { address: args.at(-1) });
+   if (args[0] === 'ls') data = JSON.stringify({ terminals: records });
+   if (command === 'herdr-app' && args[1] === 'space.new') data = JSON.stringify({space:'space-1',tab:'bootstrap-tab',terminal:'bootstrap'});
+   if (command === 'herdr-app' && args[0] === 'ls') data = JSON.stringify({ spaces: options.noSpace && !createdSpace ? [] : [{ id:'space-1',folder:options.spaceFolder ?? process.cwd(),tabs: [{id:'bootstrap-tab',terminals: options.visible ? options.visible.map(id=>({terminal:id,pane:'pane-'+id})) : presented ? [{ terminal: 'new-agent', pane: 'pane-1' }] : [] }] }] });
+   if (command === 'herdr-app' && options.appMissing) data = JSON.stringify({error:'window unavailable'});
+   p.stdout.emit('data', data); p.emit('close', command === 'herdr-app' && options.appMissing ? 1 : 0, null);
+  });
+  return p;
+ };
+ const load = (file, core) => {
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8').replaceAll('import.meta.url', JSON.stringify(require('node:url').pathToFileURL(require('node:path').resolve(file)).href)), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+  const exports = {};
+  vm.runInNewContext(code, { exports, process, Buffer, URL, console, setTimeout: (fn) => setTimeout(fn, 0), require(id) {
+   if (id === 'node:child_process') return { spawn };
+   if (id === '@earendil-works/pi-coding-agent') return { truncateHead: content => ({ content, truncated: false }) };
+   if (id === 'typebox') return { Type: new Proxy({}, { get: () => (...args) => args }) };
+   if (id.endsWith('subagent-core.ts')) return core;
+   if (id.endsWith('station.ts')) return station;
+   if (id.endsWith('paths.ts')) return paths;
+   if (id.endsWith('startup-ack.ts')) return startupAck;
+   return require(id);
+  }});
+  return exports;
+ };
+ const paths = load('subagent/paths.ts');
+ const startupAck = load('subagent/startup-ack.ts');
+ const station = load('subagent/station.ts');
+ const core = load('subagent/subagent-core.ts');
+ const extension = load('subagent/.pi/extensions/subagent/index.ts', { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
+ extension.default({ registerTool(t) { tools[t.name] = t; } });
+ return { calls, tools, core, station, prompts };
+}
+for (const parent of [undefined, 'self', 'owner']) test(`launch ownership: ${parent ?? 'peer'}`, async () => {
+ const { calls, tools, prompts } = harness();
+ const result = await tools.subagent.execute('', { keep: true, name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged' } }, undefined, undefined, { cwd: process.cwd() });
+ const run = calls.find(a => a[0] === 'run');
+ assert.equal(run.includes('--no-parent'), parent === undefined);
+ assert.equal(run.includes('--parent'), parent !== undefined);
+ assert.equal(result.details.parentId, parent === undefined ? undefined : 'owner');
+ const label = calls.find(a => a[0] === 'label');
+ assert.equal(label.some(a => a.startsWith('subagent.parentId=')), parent !== undefined);
+ const staged = prompts[0].text;
+ assert.equal(staged.includes('Report to your parent'), parent !== undefined);
+});
+test('list filters compose by AND across every combination', async () => {
+ const records=[
+  {address:'owner',state:'live',status_ms:1},
+  {address:'shown',parent:'owner',state:'live',status_ms:80},
+  {address:'recent',parent:'owner',state:'live',status_ms:80,labels:{'herdr.space':'stale-space'}},
+  {address:'old',parent:'owner',state:'live',status_ms:10},
+  {address:'finished',parent:'owner',state:'finished',status_ms:100},
+  {address:'nested',parent:'shown',state:'live',status_ms:90},
+  {address:'peer',state:'live',status_ms:90},
+ ];
+ const h=harness({records,visible:['shown']});
+ for(let mask=0;mask<32;mask++) {
+  const active=Boolean(mask&1),since=Boolean(mask&2),parent=Boolean(mask&4),hidden=Boolean(mask&8),descendants=Boolean(mask&16);
+  const result=await h.core.listSubagents({includeFinished:!active,since:since?'50':undefined,parentId:parent?'owner':undefined,hidden,descendants});
+  const expected=records.filter(r=>(!active||r.state==='live')&&(!since||r.status_ms>50)&&(!parent||r.parent==='owner'||(descendants&&r.address==='nested'))&&(!hidden||r.address!=='shown')).map(r=>r.address);
+  assert.deepEqual(Array.from(result.records,r=>r.id),expected,`filter mask ${mask}`);
+ }
+ const intersected=await h.core.listSubagents({parentIds:['owner','shown'],descendants:true});
+ assert.deepEqual(Array.from(intersected.records,r=>r.id),['nested']);
+ const disjoint=await h.core.listSubagents({parentIds:['owner','shown']});
+ assert.equal(disjoint.records.length,0);
+});
+test('inactive and collected statuses compose with other filters', async () => {
+ const records=[
+  {address:'running',state:'live',status:{state:'working'}},
+  {address:'idle',state:'live',status:{state:'done'}},
+  {address:'waiting',state:'live'},
+  {address:'finished',state:'finished',exit_code:0},
+  {address:'failed',state:'finished',exit_code:1},
+ ];
+ const h=harness({records,visible:['idle','finished']});
+ const ids=async options=>Array.from((await h.core.listSubagents(options)).records,r=>r.id);
+ assert.deepEqual(await ids({inactive:true}),['finished','failed']);
+ assert.deepEqual(await ids({includeFinished:false,inactive:true}),[]);
+ assert.deepEqual(await ids({status:['finished','failed']}),['finished','failed']);
+ assert.deepEqual(await ids({status:['idle','failed']}),['idle','failed']);
+ assert.deepEqual(await ids({inactive:true,status:['idle','failed'],hidden:true}),['failed']);
+ assert.deepEqual(await ids({includeFinished:false,status:['idle','failed']}),['idle']);
+ const listed=await h.core.listSubagents({});
+ assert.deepEqual(Array.from(listed.records,r=>r.visible),[false,true,false,true,false]);
+ await assert.rejects(h.core.listSubagents({status:['invalid']}),/Invalid status/);
+});
+test('hidden requires a live App roster instead of guessing from labels', async () => {
+ const h=harness({appMissing:true});
+ await assert.rejects(h.core.listSubagents({hidden:true}),/window unavailable/);
+ const result=await h.core.listSubagents({});
+ assert.ok(result.records.every(r=>r.visible===undefined));
+ assert.match(result.visibilityError,/window unavailable/);
+});
+test('global discovery includes peers; ownership filters exclude them', async () => {
+ const { core } = harness();
+ assert.equal((await core.listSubagents({})).records.length, 4);
+ assert.deepEqual(Array.from((await core.listSubagents({ parentId: 'owner', descendants: true })).records, r => r.id), ['child', 'grandchild']);
+});
+const launch = (h, params = {}) => h.tools.subagent.execute('', {keep:true,name:'worker',prompt:'Wait.',...params}, undefined, undefined, {cwd:process.cwd()});
+test('existing cwd space: new tab through space label, not current-tab placement', async () => {
+ const h = harness(); await launch(h);
+ assert.ok(h.calls.some(a => a[0] === 'label' && a.includes('herdr.space=space-1') && a.includes('herdr.tab=')));
+ assert.ok(!h.calls.some(a => a[1] === 'space.new'));
+ assert.ok(!h.calls.some(a => a[1] === 'pane.focus' || a[1] === 'space.select' || a[1] === 'tab.select'));
+});
+test('missing cwd space: create it, verify worker pane, remove only our placeholder tab', async () => {
+ const h = harness({noSpace:true}); await launch(h);
+ const created = h.calls.find(a => a[1] === 'space.new');
+ assert.equal(JSON.parse(created[2]).folder, process.cwd());
+ assert.equal(JSON.parse(created[2]).focus, false);
+ assert.ok(!h.calls.some(a => a[1] === 'pane.focus' || a[1] === 'space.select' || a[1] === 'tab.select'));
+ assert.ok(h.calls.some(a => a[1] === 'tab.close' && a.includes('bootstrap-tab')));
+});
+test('explicit background: core launch but no App presentation', async () => {
+ const h = harness(); await launch(h,{background:true});
+ assert.ok(!h.calls.some(a => a[1] === 'pane.focus' || a[1] === 'space.new' || a.includes('herdr.space=space-1')));
+});
+test('missing window fails before spawning', async () => {
+ const h = harness({appMissing:true}); await assert.rejects(launch(h), /window unavailable/);
+ assert.ok(!h.calls.some(a => a[0] === 'run'));
+});
+test('unconfirmed pane is an error, not a successful visible launch', async () => {
+ const h = harness({missingPane:true}); await assert.rejects(launch(h), /did not confirm its pane/);
+ assert.ok(!h.calls.some(a => a[0] === 'keys'));
+});
+test('max reached: reject before launch, list agents and direct reuse', async () => {
+ const h = harness({records:[{address:'t1',name:'existing',state:'live',cwd:process.cwd(),argv:['pi']}]});
+ await assert.rejects(launch(h,{max:1}), /AGENT_LIMIT_REACHED.*message.*existing/);
+ assert.ok(!h.calls.some(a => a[0] === 'run'));
+});
+test('cwd normalization is shared by capacity, space reuse and list output', async () => {
+ const cwd=process.cwd();
+ const variant=cwd.replaceAll('\\','/')+'/./';
+ const occupied=harness({records:[{address:'t1',state:'live',cwd:variant,argv:['pi']}]});
+ await assert.rejects(launch(occupied),/AGENT_LIMIT_REACHED/);
+ const listed=await occupied.core.listSubagents({});
+ assert.equal(listed.records[0].cwd,require('node:path').resolve(cwd));
+ const reusable=harness({spaceFolder:variant});
+ await launch(reusable);
+ assert.ok(!reusable.calls.some(a=>a[1]==='space.new'));
+});
+test('capacity ignores finished agents and other cwd', async () => {
+ const h = harness({records:[{address:'t1',state:'finished',cwd:process.cwd(),argv:['pi']},{address:'t2',state:'live',cwd:require('node:path').resolve('../cmds'),argv:['pi']}]});
+ await launch(h,{max:1});
+});
+test('omitted max defaults to 1 and rejects an occupied cwd', async () => {
+ const h = harness({records:[{address:'t1',name:'existing',state:'live',cwd:process.cwd(),argv:['pi']}]});
+ await assert.rejects(launch(h), /AGENT_LIMIT_REACHED.*max 1/);
+ assert.ok(!h.calls.some(a => a[0] === 'run'));
+});
+test('explicit larger max allows another agent', async () => {
+ const h = harness({records:[{address:'t1',name:'existing',state:'live',cwd:process.cwd(),argv:['pi']}]});
+ await launch(h,{max:2});
+ assert.ok(h.calls.some(a => a[0] === 'run'));
+});
+test('submit omitted defaults to native Pi submission', async () => {
+ const h = harness(); await launch(h);
+ assert.equal(h.prompts[0].mode,'submit');
+ assert.ok(!h.calls.some(a => a[0] === 'send' || a[0] === 'keys'));
+});
+test('submit false stages identical text without Enter', async () => {
+ const staged = harness(), submitted = harness();
+ await launch(staged, {submit:false,prompt:'Last modified file?'});
+ await launch(submitted, {submit:true,prompt:'Last modified file?'});
+ assert.equal(staged.prompts[0].text, submitted.prompts[0].text);
+ assert.equal(staged.prompts[0].mode,'stage');
+ assert.equal(submitted.prompts[0].mode,'submit');
+});
+test('submit false requires a persistent worker', async () => {
+ const h = harness(); await assert.rejects(launch(h,{keep:false,submit:false}), /requires keep=true/);
+ assert.ok(!h.calls.some(a => a[0] === 'run'));
+});
+test('invalid max rejected', async () => {
+ await assert.rejects(launch(harness(),{max:0}), /positive integer/);
+});
+test('visible one-shot is registered in core and presented', async () => {
+ const h=harness(); const result=await launch(h,{keep:false});
+ assert.equal(result.details.terminalId,'new-agent');
+ assert.equal(result.content[0].text,'one-shot result');
+ assert.ok(h.calls.some(a=>a[0]==='label' && a.includes('herdr.space=space-1')));
+ assert.ok(!h.calls.some(a=>a[1]==='pane.focus'));
+});

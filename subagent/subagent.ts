@@ -1,288 +1,204 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S deno run --no-config --no-lock --allow-read --allow-env --allow-run
 
-import { agentSubagent, formatDisplayPath, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, terminalDetails, type SessionFormat } from "./subagent-core.ts";
+import { Command, EnumType } from "jsr:@cliffy/command@1.2.1";
+import { Table } from "jsr:@cliffy/table@1.0.0";
+import { agentSubagent, sweepSubagents, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
 
-function usage(exitCode = 0): never {
-	console.log([
-		"Subagent commands",
-		"",
-		"Usage:",
-		"  subagent list [--parent [id]] [--self] [--since <cursor>] [--active-only] [--descendants] [--json]",
-		"  subagent agent [--self] <id> [--json]",
-		"  subagent session <id> [--head <n>] [--tail <n>] [--since <cursor>] [--format entries|messages|tree] [--json]",
-		"  subagent interrupt <id> [--reason <text>] [--json]",
-		"  subagent kill <id> [--reason <text>] [--json]",
-		"  subagent rm <id> [--json]",
-		"",
-		"Commands:",
-		"  list      List subagents",
-		"  agent     Show a single subagent with extra session details",
-		"  session   Show a subagent session transcript",
-		"  interrupt Send an interrupt to a subagent",
-		"  kill      Force-terminate a subagent immediately",
-		"  rm        Remove a finished subagent artifact",
-		"",
-		"Examples:",
-		"  subagent list",
-		"  subagent list --parent self",
-		"  subagent list --parent t6f",
-		"  subagent agent t6f",
-		"  subagent agent --self",
-		"  subagent session t6g",
-		"  subagent interrupt t7b",
-		"  subagent kill t7b",
-		"  subagent rm t7b",
-	].join("\n"));
-	process.exit(exitCode);
-	throw new Error("Unreachable.");
+type JsonOptions = { json?: boolean; format?: "table" | "json" };
+
+function printTable(value: object) {
+ new Table()
+  .header(["FIELD", "VALUE"])
+  .body(Object.entries(value).filter(([, value]) => value !== undefined).map(([key, value]) => [key, typeof value === "object" ? JSON.stringify(value) : String(value)]))
+  .padding(2)
+  .render();
 }
 
-function parseArgs(argv: string[]) {
-	const args = [...argv];
-	const opts: Record<string, string | boolean | undefined> = {};
-	const rest: string[] = [];
-	while (args.length > 0) {
-		const arg = args.shift()!;
-		if (arg === "--help" || arg === "-h") {
-			opts.help = true;
-			continue;
-		}
-		if (arg === "--json") {
-			opts.json = true;
-			continue;
-		}
-		if (arg === "--reason") {
-			const value = args.shift();
-			if (!value) throw new Error(`Missing value for ${arg}`);
-			opts.reason = value;
-			continue;
-		}
-		if (arg === "--active-only") {
-			opts.activeOnly = true;
-			continue;
-		}
-		if (arg === "--descendants") {
-			opts.descendants = true;
-			continue;
-		}
-		if (arg === "--self") {
-			opts.self = true;
-			continue;
-		}
-		if (arg === "--parent") {
-			const next = args[0];
-			if (next && !next.startsWith("-")) {
-				const value = args.shift();
-				if (value === "self") opts.parentSelf = true;
-				else opts.parent = value;
-			} else {
-				opts.parentSelf = true;
-			}
-			continue;
-		}
-		if (arg === "--since" || arg === "--head" || arg === "--tail" || arg === "--format") {
-			const value = args.shift();
-			if (!value) throw new Error(`Missing value for ${arg}`);
-			opts[arg.slice(2)] = value;
-			continue;
-		}
-		if (arg.startsWith("--parent=")) {
-			const value = arg.slice("--parent=".length).trim();
-			if (!value || value === "self") opts.parentSelf = true;
-			else opts.parent = value;
-			continue;
-		}
-		if (arg.startsWith("--since=")) opts.since = arg.slice("--since=".length);
-		else if (arg.startsWith("--head=")) opts.head = arg.slice("--head=".length);
-		else if (arg.startsWith("--tail=")) opts.tail = arg.slice("--tail=".length);
-		else if (arg.startsWith("--format=")) opts.format = arg.slice("--format=".length);
-		else if (arg.startsWith("--reason=")) opts.reason = arg.slice("--reason=".length);
-		else rest.push(arg);
-	}
-	return { opts, rest };
-}
-
-function fmtRecord(record: {
-	id: string;
-	name: string;
-	state: string;
-	mode: string;
-	keep: boolean;
-	parentId?: string;
-	cwd?: string;
-	displayCwd?: string;
-	cursor?: string;
-	labels?: Record<string, string>;
-	exitCode?: number;
-	reason?: string;
-	selfId?: string;
-	piSessionId?: string;
-	piSessionFile?: string;
-}) {
-	const lines = [
-		`id: ${record.id}`,
-		`name: ${record.name}`,
-		`state: ${record.state}`,
-		`mode: ${record.mode}`,
-		`keep: ${record.keep}`,
-	];
-	if (record.parentId) lines.push(`parent: ${record.parentId}`);
-	if (record.cwd) lines.push(`cwd: ${record.displayCwd ?? formatDisplayPath(record.cwd) ?? record.cwd}`);
-	if (record.selfId) lines.push(`selfId: ${record.selfId}`);
-	if (record.cursor) lines.push(`cursor: ${record.cursor}`);
-	if (record.piSessionId) lines.push(`piSessionId: ${record.piSessionId}`);
-	if (record.piSessionFile) lines.push(`piSessionFile: ${record.piSessionFile}`);
-	if (record.exitCode !== undefined) lines.push(`exitCode: ${record.exitCode}`);
-	if (record.reason) lines.push(`reason: ${record.reason}`);
-	if (record.labels && Object.keys(record.labels).length > 0) lines.push(`labels: ${JSON.stringify(record.labels)}`);
-	return lines.join("\n");
-}
-
-function padTable(rows: Array<{ id: string; name: string; state: string; mode: string; parent: string; cwd: string }>) {
-	const headers = ["ID", "NAME", "STATE", "MODE", "PARENT", "CWD"];
-	const columns = [
-		["id", ...rows.map((r) => r.id)],
-		["name", ...rows.map((r) => r.name)],
-		["state", ...rows.map((r) => r.state)],
-		["mode", ...rows.map((r) => r.mode)],
-		["parent", ...rows.map((r) => r.parent)],
-		["cwd", ...rows.map((r) => r.cwd)],
-	] as const;
-	const widths = columns.map(([header, ...values]) => Math.max(header.length, ...values.map((v) => String(v).length)));
-	const row = (values: string[]) => values.map((v, i) => v.padEnd(widths[i])).join("  ").trimEnd();
-	return [row(headers), ...rows.map((r) => row([r.id, r.name, r.state, r.mode, r.parent, r.cwd]))].join("\n");
+function wantsJson(opts: JsonOptions) {
+ return opts.json || opts.format === "json";
 }
 
 function printJson(value: unknown) {
-	console.log(JSON.stringify(value, null, 2));
+ console.log(JSON.stringify(value, null, 2));
 }
 
-async function agentCommand(argv: string[]) {
-	const { opts, rest } = parseArgs(argv);
-	if (opts.help) usage(0);
-	const id = opts.self ? await resolveCurrentTerminalAddress() : rest[0];
-	if (!id) throw new Error("subagent agent requires an id or --self.");
-	const [currentSessionFile, currentTerminalId] = await Promise.all([
-		resolveCurrentSessionFile({ cwd: process.cwd() }),
-		resolveCurrentTerminalAddress().catch(() => undefined),
-	]);
-	const details = await agentSubagent({
-		id,
-		self: Boolean(opts.self),
-		cwd: process.cwd(),
-		currentSessionFile,
-		currentTerminalId,
-	});
-	if (opts.json) return printJson(details);
-	console.log(fmtRecord(details));
+async function sessionContext() {
+ const [currentSessionFile, currentTerminalId] = await Promise.all([
+  resolveCurrentSessionFile({ cwd: process.cwd() }),
+  resolveCurrentTerminalAddress().catch(() => undefined),
+ ]);
+ return { cwd: process.cwd(), currentSessionFile, currentTerminalId };
 }
 
-async function listCommand(argv: string[]) {
-	const { opts } = parseArgs(argv);
-	if (opts.help) usage(0);
-
-	const json = Boolean(opts.json);
-	const descendants = Boolean(opts.descendants);
-	const includeFinished = !Boolean(opts.activeOnly);
-	const since = typeof opts.since === "string" ? opts.since : undefined;
-	const parentId = opts.parentSelf || opts.self
-		? await resolveCurrentTerminalAddress()
-		: typeof opts.parent === "string" && opts.parent.trim() && opts.parent.trim() !== "self"
-			? opts.parent.trim()
-			: undefined;
-
-	const result = await listSubagents({ parentId, descendants, includeFinished, since });
-	if (json) return printJson(result);
-	if (result.records.length === 0) {
-		console.log("(no subagents)");
-		return;
-	}
-	const rows = result.records.map((record: any) => ({
-		id: record.id,
-		name: record.name,
-		state: record.state,
-		mode: record.keep ? "keep" : "print",
-		parent: record.parentId ?? "-",
-		cwd: record.displayCwd ?? "-",
-	}));
-	console.log(padTable(rows));
+function preprocessListOptions({ active, inactive, hidden, visible = [], status = [], ...opts }: JsonOptions & { parent?: string | true; self?: boolean; descendants?: boolean; active?: boolean; inactive?: boolean; status?: SubagentState[]; hidden?: boolean; visible?: boolean[]; since?: string }) {
+ return { ...opts, visible: [...new Set([...visible, ...(hidden ? [false] : [])])], status: [...new Set<SubagentState>([
+  ...status,
+  ...(active ? ["running", "idle", "waiting"] as const : []),
+  ...(inactive ? ["finished", "failed"] as const : []),
+ ])] };
 }
 
-async function sessionCommand(argv: string[]) {
-	const { opts, rest } = parseArgs(argv);
-	if (opts.help) usage(0);
-	const id = rest[0];
-	if (!id) throw new Error("subagent session requires an id.");
-	const head = typeof opts.head === "string" ? Number(opts.head) : undefined;
-	const tail = typeof opts.tail === "string" ? Number(opts.tail) : undefined;
-	const since = typeof opts.since === "string" ? opts.since : undefined;
-	if (head === undefined && tail === undefined && since === undefined) {
-		throw new Error("subagent session requires --head, --tail, or --since to avoid an unfiltered read.");
-	}
-	const [currentSessionFile, currentTerminalId] = await Promise.all([
-		resolveCurrentSessionFile({ cwd: process.cwd() }),
-		resolveCurrentTerminalAddress().catch(() => undefined),
-	]);
-	const result = await sessionSubagent({
-		id,
-		head,
-		tail,
-		since,
-		format: (typeof opts.format === "string" ? opts.format : "entries") as SessionFormat,
-		cwd: process.cwd(),
-		currentSessionFile,
-		currentTerminalId,
-	});
-	if (opts.json) return printJson(result);
-	console.log(result.text);
+async function listCommand(options: Parameters<typeof preprocessListOptions>[0]) {
+ const opts = preprocessListOptions(options);
+ const selfId = opts.self || opts.parent === true || opts.parent === "self" ? await resolveCurrentTerminalAddress() : undefined;
+ const parentId = opts.parent === true || opts.parent === "self" ? selfId
+  : typeof opts.parent === "string" && opts.parent.trim() ? opts.parent.trim() : undefined;
+ const parentIds = [parentId, opts.self ? selfId : undefined].filter((id): id is string => Boolean(id));
+ const result = await listSubagents({ parentIds, descendants: opts.descendants, status: opts.status, visible: opts.visible, since: opts.since });
+ if (wantsJson(opts)) return printJson(result);
+ if (!result.records.length) return console.log("(no subagents)");
+ new Table()
+  .header(["ID", "NAME", "STATE", "MODE", "PARENT", "VISIBLE", "CWD"])
+  .body(result.records.map(record => [record.id, record.name, record.state, record.keep ? "keep" : "print", record.parentId ?? "-", record.visible === undefined ? "unknown" : record.visible ? "yes" : "no", record.displayCwd ?? "-"]))
+  .padding(2)
+  .render();
 }
 
-async function passthroughCommand(argv: string[], action: "rm" | "interrupt" | "kill") {
-	const { opts, rest } = parseArgs(argv);
-	if (opts.help) usage(0);
-	const id = rest[0];
-	if (!id) throw new Error(`subagent ${action} requires an id.`);
-	const json = Boolean(opts.json);
-	const reason = typeof opts.reason === "string" ? opts.reason : undefined;
-
-	if (action === "rm") {
-		const result = await rmSubagent(id);
-		if (json) return printJson(result);
-		const stateBits = [
-			result.state ? `state=${result.state}` : null,
-			result.status ? `status=${result.status}` : null,
-			result.keep === undefined ? null : `keep=${String(result.keep)}`,
-			result.rm === undefined ? null : `rm=${String(result.rm)}`,
-		].filter((value): value is string => Boolean(value));
-		console.log(`Removed subagent ${result.id}${stateBits.length > 0 ? ` (${stateBits.join(", ")})` : ""}.`);
-		return;
-	}
-
-	if (action === "interrupt") {
-		const result = await interruptSubagent(id, { reason });
-		if (json) return printJson(result);
-		console.log(result.interrupted ? `Interrupted subagent ${result.id}.` : `Interrupt requested for subagent ${result.id}.`);
-		return;
-	}
-
-	const result = await killSubagent(id, { reason });
-	if (json) return printJson(result);
-	console.log(result.killed ? `Killed subagent ${result.id}.` : `Kill requested for subagent ${result.id}.`);
+async function agentCommand(opts: JsonOptions & { self?: boolean }, id?: string) {
+ const result = await agentSubagent({ id, self: opts.self || !id, ...await sessionContext() });
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
 }
 
-async function main() {
-	const [command, ...rest] = process.argv.slice(2);
-	if (!command || command === "--help" || command === "-h") usage(0);
-	if (command === "list") return listCommand(rest);
-	if (command === "agent") return agentCommand(rest);
-	if (command === "session") return sessionCommand(rest);
-	if (command === "rm") return passthroughCommand(rest, "rm");
-	if (command === "interrupt") return passthroughCommand(rest, "interrupt");
-	if (command === "kill") return passthroughCommand(rest, "kill");
-	throw new Error(`Unknown subagent command: ${command}`);
+async function sessionCommand(opts: JsonOptions & { head?: number; tail?: number; since?: string; representation?: SessionFormat }, id: string) {
+ if (opts.head === undefined && opts.tail === undefined && opts.since === undefined) {
+  throw new Error("subagent session requires --head, --tail, or --since to avoid an unfiltered read.");
+ }
+ for (const name of ["head", "tail"] as const) {
+  if (opts[name] !== undefined && opts[name]! < 0) throw new Error(`--${name} must be a non-negative integer.`);
+ }
+ const result = await sessionSubagent({ id, head: opts.head, tail: opts.tail, since: opts.since, format: opts.representation, ...await sessionContext() });
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
 }
 
-main().catch((error) => {
-	console.error(error instanceof Error ? error.message : String(error));
-	process.exit(1);
+async function removeCommand(opts: JsonOptions, id: string) {
+ const result = await rmSubagent(id);
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
+}
+
+async function interruptCommand(opts: JsonOptions & { reason?: string }, id: string) {
+ const result = await interruptSubagent(id, { reason: opts.reason });
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
+}
+
+async function killCommand(opts: JsonOptions & { reason?: string }, id: string) {
+ const result = await killSubagent(id, { reason: opts.reason });
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
+}
+
+async function sweepCommand(opts: JsonOptions) {
+ const result = await sweepSubagents(await sessionContext());
+ if (wantsJson(opts)) printJson(result);
+ else if (!result.results.length) console.log("(no terminated subagents)");
+ else new Table()
+  .header(["ID", "NAME", "STATE", "EXIT", "REMOVED", "CWD", "ERROR"])
+  .body(result.results.map(item => [item.receipt.id, item.receipt.name, item.receipt.state, item.receipt.exitCode ?? "-", item.removed ? "yes" : "no", item.receipt.displayCwd ?? item.receipt.cwd ?? "-", "error" in item ? item.error ?? "-" : "-"]))
+  .padding(2)
+  .render();
+ if (result.failed) Deno.exitCode = 1;
+}
+
+async function showCommand(opts: JsonOptions, id: string) {
+ const result = await showSubagent(id);
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
+}
+
+async function hideCommand(opts: JsonOptions, id: string) {
+ const result = await hideSubagent(id);
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
+}
+
+const command = new Command()
+ .name("subagent")
+ .version("0.1.0")
+ .description("Inspect and manage subagents in Herdr App.")
+ .type("outputFormat", new EnumType(["table", "json"] as const), { global: true })
+ .globalOption("--format <format:outputFormat>", "Output format.", { default: "table" as const })
+ .globalOption("--json", "Shortcut for --format json.")
+ .action(() => command.showHelp());
+
+command.command("list", new Command()
+ .description("List subagents. Filters combine with AND; statuses and shortcuts combine with OR.")
+ .type("status", new EnumType(SUBAGENT_STATES))
+ .option("--parent=[id:string]", "List children of this terminal; omitted id means self.")
+ .option("--self", "List children of the current terminal.")
+ .option("--since <cursor:string>", "Only include records changed after this cursor.")
+ .option("--active", "Shortcut for --status running --status idle --status waiting.")
+ .option("--inactive", "Shortcut for --status finished --status failed.")
+ .option("--status <status:status>", "Match a display status; repeat to select multiple statuses.", { collect: true })
+ .option("--visible [value:boolean]", "Filter by pane visibility; omitted value means true. Repeat to select both.", { collect: true })
+ .option("--hidden", "Shortcut for --visible false.")
+ .option("--descendants", "Include nested children recursively.")
+ .example("All subagents", "subagent list")
+ .example("Current children", "subagent list --parent=self")
+ .example("Stopped hidden artifacts", "subagent list --inactive --hidden")
+ .example("Selected statuses", "subagent list --status finished --status failed")
+ .example("Active descendants", "subagent list --parent=t6f --descendants --active --hidden")
+ .action(listCommand));
+
+command.command("agent", new Command()
+ .description("Inspect one subagent; defaults to the current terminal when no id is supplied.")
+ .arguments("[id:string]")
+ .option("--self", "Inspect the current terminal instead of a supplied id.")
+ .example("Inspect", "subagent agent t6f")
+ .example("Self", "subagent agent --self")
+ .action(agentCommand));
+
+command.command("session", new Command()
+ .description("Read a Pi session transcript. Requires --head, --tail, or --since.")
+ .arguments("<id:string>")
+ .type("representation", new EnumType(["entries", "messages", "tree"] as const))
+ .option("--head <count:integer>", "Read the first count entries (non-negative).")
+ .option("--tail <count:integer>", "Read the last count entries (non-negative).")
+ .option("--since <cursor:string>", "Read entries after this cursor.")
+ .option("--representation <representation:representation>", "Transcript representation.", { default: "entries" as const })
+ .example("Recent messages", "subagent session t6g --tail 10 --representation messages")
+ .action(sessionCommand));
+
+command.command("interrupt", new Command()
+ .description("Send an interrupt to a subagent.")
+ .arguments("<id:string>")
+ .option("--reason <text:string>", "Reason for the interrupt.")
+ .example("Interrupt", "subagent interrupt t7b --reason 'Task changed'")
+ .action(interruptCommand));
+
+command.command("kill", new Command()
+ .description("Force-terminate a subagent immediately.")
+ .arguments("<id:string>")
+ .option("--reason <text:string>", "Reason for terminating the worker.")
+ .example("Terminate", "subagent kill t7b")
+ .action(killCommand));
+
+command.command("sweep", new Command()
+ .description("Collect agent receipts for all finished and failed terminals, then remove them. Live terminals are untouched. Returns receipts and per-item removal results; exits nonzero if any removal fails.")
+ .example("Clean up with receipts", "subagent sweep --format json")
+ .action(sweepCommand));
+
+command.command("show", new Command()
+ .description("Show a hidden terminal with status running, idle, or waiting by giving it a pane in Herdr App. Already-visible terminals are unchanged. Cannot reveal finished or failed terminals.")
+ .arguments("<id:string>")
+ .example("Show", "subagent show t6f")
+ .action(showCommand));
+
+command.command("hide", new Command()
+ .description("Hide a visible terminal with status running, idle, or waiting by removing its pane without killing it. Already-hidden terminals are unchanged. Also disables core keep.")
+ .arguments("<id:string>")
+ .example("Hide", "subagent hide t6f")
+ .action(hideCommand));
+
+command.command("rm", new Command()
+ .description("Remove a finished subagent artifact.")
+ .arguments("<id:string>")
+ .example("Remove", "subagent rm t7b")
+ .action(removeCommand));
+
+command.parse(Deno.args).catch(error => {
+ console.error(error instanceof Error ? error.message : String(error));
+ Deno.exit(1);
 });

@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-exec bun "$script_dir/subagent.ts" "$@"
+exec deno run --no-config --no-lock --allow-read --allow-env --allow-run "$script_dir/subagent.ts" "$@"

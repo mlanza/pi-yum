@@ -6,13 +6,26 @@ Pi extension for **Herdr App** subagent orchestration.
 
 - This is **not** for the `herdr` CLI/TUI.
 - It supports observable subagents in Herdr App.
-- `subagent` launches one-shot or keep-mode work.
+- `submit` defaults to `true`: a worker-local startup extension submits the prompt through Pi's native `sendUserMessage`. `submit: false` puts the same prompt in the editor through `setEditorText`, without submitting, and requires `keep: true`. This preserves punctuation, Unicode and whitespace without terminal key-name parsing or reliance on custom keybindings.
+- The launcher waits for the startup extension to acknowledge the requested delivery mode before reporting success. Acknowledgments are published by atomic rename, preventing empty/partial JSON reads; the reader also retries legacy partial writes within a bounded timeout. Prompt files are removed after acknowledgment; reload does not redeliver the task.
+- `subagent` launches one-shot or keep-mode work. Omit `parent` for an independent peer; use `parent: "self"` for an owned child, or supply a Herdr terminal address/name (not a Pi session ID).
+- Keep-mode peers launch with `--no-parent`; children launch with explicit `--parent`. Peers have no ownership labels or parent-reporting instructions and are excluded from child/descendant lists. Global discovery still includes peers.
+- One-shot work still returns output directly and exits; omitted `parent` adds no ownership metadata.
+- Ownership label keys `parentId` and `subagent.parentId` are reserved and cannot be supplied through `labels`.
 - `subagent_agent` lets a session identify itself before interrupt/kill/rm.
-- `subagent_list` lists everything by default and can narrow to children of the current session or a supplied parent.
+- `subagent_list` lists everything by default; child scopes, active state, cursor and hidden status compose with AND. CLI equivalents are `--parent`, `--self`, `--active`, `--since`, and `--hidden`; `--descendants` expands each child scope. Hidden means no pane in the current App roster, not just missing labels; an unselected space/tab is still visible. An unavailable roster is an error for hidden filtering.
 - Keep-mode auto-injects the intercom-aware instructions needed for reviewable work.
-- Keep-mode launches through Herdr-visible `hc run --bg --outlive-parent --keep` and then sends the task prompt into that terminal.
-- `background=true` uses the same launcher but suppresses Herdr-visible presentation with `--no-notify`.
+- All workers, including one-shots, are registered as Herdr core terminals. By default, presentation finds a local App space whose folder matches the resolved `cwd`, or creates a named space there, and gives the worker its own tab. It verifies the worker has a pane before reporting success. New spaces use `focus: false`; worker launches never explicitly select a space/tab or focus a pane, so presentation does not pull the user away from their current work.
+- A new space needs a temporary initial terminal; its placeholder tab is closed only after the worker's tab is confirmed.
+- `background=true` explicitly skips App placement and pane creation. `--no-notify` controls parent notes, not visibility.
+- `max` is an optional positive integer limiting active agents in the resolved cwd, including idle and background workers. At capacity, launch throws `AGENT_LIMIT_REACHED`, lists existing agents, and instructs the caller to message one instead. Omitted `max` defaults to 1. Supply a larger integer explicitly to station multiple agents in the same cwd. Finished terminals and plain shells do not count.
+- Launches use a per-cwd filesystem lock across Pi extension processes. A crashed launcher can leave a stale lock; timeout reports its path instead of silently bypassing it.
+- One-shot output is captured directly from the worker process, not scraped from its pane. Its terminal stays available for review.
 - `pi-intercom` is a runtime dependency for keep-mode sessions.
+
+## Paths
+
+`paths.ts` supplies shared normalization for launch cwd, capacity/space matching, locks, session matching and displayed paths. Windows output uses backslashes and uppercase drive letters; Windows comparison is case-insensitive and normalizes separators, dot segments and trailing separators. POSIX paths keep forward slashes and case-sensitive comparisons. Home abbreviations use the same normalization and check directory boundaries. Symlink/junction aliases are not resolved.
 
 ## Tools
 

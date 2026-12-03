@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
+import { checkCapacity, presentTerminal, requireHerdrWindow, setTerminalVisibility, visibleTerminalIds, withStationLock } from "./station.ts";
 import { readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
+import { displayCwd, normalizeCwd, sameCwd } from "./paths.ts";
 import path from "node:path";
 
 export type TerminalRecord = {
@@ -33,17 +35,13 @@ export type TerminalRecord = {
 	turn?: number;
 };
 
-export type SubagentState = "running" | "idle" | "waiting" | "finished" | "failed";
+export const SUBAGENT_STATES = ["running", "idle", "waiting", "finished", "failed"] as const;
+export type SubagentState = typeof SUBAGENT_STATES[number];
 export type SubagentMode = "print" | "keep";
 export type SessionFormat = "entries" | "messages" | "tree";
 
 export function formatDisplayPath(value?: string): string | undefined {
-	if (!value) return value;
-	const home = process.env.HOME ?? os.homedir();
-	if (!home) return value;
-	if (value === home) return "~";
-	if (value.startsWith(`${home}/`)) return `~/${value.slice(home.length + 1)}`;
-	return value;
+	return displayCwd(value);
 }
 
 function runProcess(command: string, args: string[], options?: { cwd?: string; input?: string }) {
@@ -154,8 +152,8 @@ export function terminalDetails(record: TerminalRecord) {
 	const state = getTerminalState(record);
 	const mode = getTerminalMode(record);
 	const cursor = String(getCurrentCursor(record));
-	const visible = record.notify !== false;
-	const background = record.notify === false ? true : undefined;
+	const visible = Boolean(record.labels?.["herdr.space"]);
+	const background = visible ? false : undefined;
 
 	return {
 		id: record.address,
@@ -171,7 +169,7 @@ export function terminalDetails(record: TerminalRecord) {
 		exitCode: record.exit_code ?? undefined,
 		reason: record.reason ?? undefined,
 		cursor,
-		cwd: record.cwd,
+		cwd: record.cwd ? normalizeCwd(record.cwd) : undefined,
 		displayCwd: formatDisplayPath(record.cwd),
 		labels: record.labels,
 	};
@@ -379,7 +377,7 @@ export async function resolveCurrentSessionFile(options: SessionFileResolutionOp
 		}
 		const header = entries.find((entry) => entry.type === "session");
 		if (!header) continue;
-		if (typeof header.cwd === "string" && path.resolve(header.cwd) !== cwd) continue;
+		if (typeof header.cwd === "string" && !sameCwd(header.cwd, cwd)) continue;
 		let mtime = 0;
 		try {
 			mtime = (await stat(filePath)).mtimeMs;
@@ -553,11 +551,17 @@ async function findChildSessionFile(options: { launch: ResolvedSessionLaunch; pa
 		const userMessages = entries.filter((entry) => entry.type === "message" && (entry.message?.role === "user"));
 		const launchParentLine = `Parent session: ${options.parentSessionId}`;
 		const launchNameLine = `Name: ${options.launch.name}`;
-		const launchCwdLine = options.launch.cwd ? `Working directory: ${options.launch.cwd}` : undefined;
+		const launchCwd = options.launch.cwd;
 		const matched = userMessages.some((entry) => {
 			const content = messageContentToText(entry.message?.content);
-			if (!content.includes(launchParentLine) || !content.includes(launchNameLine)) return false;
-			if (launchCwdLine && !content.includes(launchCwdLine)) return false;
+			if (!content.includes(launchNameLine)) return false;
+			if (options.launch.parentId
+				? !content.includes(`Parent session: ${options.launch.parentId}`) && !content.includes(launchParentLine)
+				: !content.includes("Relationship: peer (no owner)")) return false;
+			if (launchCwd) {
+				const recordedCwd = content.match(/^Working directory: (.+)$/m)?.[1]?.trim();
+				if (!recordedCwd || !sameCwd(recordedCwd, launchCwd)) return false;
+			}
 			return true;
 		});
 		if (!matched) continue;
@@ -708,7 +712,7 @@ export async function sessionSubagent(options: {
 		state: "idle",
 		keep: true,
 		mode: "keep",
-		parentId: launch.parentId ?? parentSessionId,
+		parentId: launch.parentId,
 		sessionId: piSessionId,
 		terminalId: options.id,
 		piSessionId,
@@ -723,7 +727,7 @@ export async function sessionSubagent(options: {
 		entries: payload.entries,
 		messages: payload.messages,
 		tree: payload.tree,
-		cwd: header?.cwd,
+		cwd: typeof header?.cwd === "string" ? normalizeCwd(header.cwd) : undefined,
 		displayCwd,
 		labels: undefined,
 		exitCode: undefined,
@@ -748,6 +752,8 @@ export async function agentSubagent(options: {
 
 	const record = await resolveTerminalRecord(targetId);
 	const details = terminalDetails(record);
+	// Placement labels may outlive the pane; only the App roster establishes visibility.
+	const visible = await visibleTerminalIds().then(ids => ids.has(record.address)).catch(() => undefined);
 	let piSessionId: string | undefined;
 	let piSessionFile: string | undefined;
 
@@ -769,6 +775,7 @@ export async function agentSubagent(options: {
 	return {
 		selfId,
 		...details,
+		visible,
 		piSessionId,
 		piSessionFile,
 	};
@@ -776,30 +783,90 @@ export async function agentSubagent(options: {
 
 export async function listSubagents(options: {
 	parentId?: string;
+	parentIds?: string[];
 	since?: string;
 	includeFinished?: boolean;
 	descendants?: boolean;
+	hidden?: boolean;
+	visible?: boolean[];
+	inactive?: boolean;
+	status?: SubagentState[];
 }) {
 	const includeFinished = options.includeFinished ?? true;
 	const descendants = options.descendants ?? false;
 	const since = parseSince(options.since);
-	const all = await listAllTerminals();
-	const selected = options.parentId
-		? selectTerminalRecords(all, options.parentId, descendants)
-		: all;
-	const filtered = selected
-		.filter((record) => includeFinished || record.state === "live")
-		.filter((record) => since === null || getCurrentCursor(record) > since);
-	const records = await Promise.all(filtered.map(async (record) => terminalDetails(await resolveTerminalRecord(record.address))));
-
+	if (options.since !== undefined && since === null) throw new Error("since must be a numeric cursor.");
+	const visibility = new Set([...(options.visible ?? []), ...(options.hidden ? [false] : [])]);
+	const statuses = new Set(options.status ?? []);
+	for (const status of statuses) if (!SUBAGENT_STATES.includes(status)) throw new Error(`Invalid status: ${status}. Use ${SUBAGENT_STATES.join(", ")}.`);
+	const summaries = await listAllTerminals();
+	const all = await Promise.all(summaries.map(record => resolveTerminalRecord(record.address)));
+	let visible: Set<string> | undefined;
+	let visibilityError: string | undefined;
+	try { visible = await visibleTerminalIds(); }
+	catch (error) {
+		if (visibility.size) throw error;
+		visibilityError = error instanceof Error ? error.message : String(error);
+	}
+	const parents = [...new Set([...(options.parentIds ?? []), ...(options.parentId ? [options.parentId] : [])])];
+	const scopes = parents.map(parent => new Set(selectTerminalRecords(all, parent, descendants).map(record => record.address)));
+	const filters: Array<(record: TerminalRecord) => boolean> = [
+		...scopes.map(scope => (record: TerminalRecord) => scope.has(record.address)),
+		record => includeFinished || record.state === "live",
+		record => !options.inactive || record.state === "finished",
+		record => statuses.size === 0 || statuses.has(getTerminalState(record)),
+		record => since === null || getCurrentCursor(record) > since,
+		record => visibility.size === 0 || visibility.has(visible!.has(record.address)),
+	];
+	// Every enabled predicate narrows the same set; selected statuses and visibility values match with OR.
+	const filtered = filters.reduce((records, predicate) => records.filter(predicate), all);
+	const records = filtered.map(record => ({ ...terminalDetails(record), visible: visible?.has(record.address) }));
 	return {
 		records,
-		cursor: records.length > 0 ? records[records.length - 1].cursor : String(Date.now()),
+		cursor: records.length > 0 ? String(Math.max(...filtered.map(getCurrentCursor))) : String(Date.now()),
 		parentId: options.parentId,
+		parentIds: parents,
 		includeFinished,
 		descendants,
+		hidden: options.hidden ?? false,
+		visible: [...visibility],
+		inactive: options.inactive ?? false,
+		status: [...statuses],
+		visibilityError,
 		since: options.since,
 	};
+}
+
+export async function sweepSubagents(context: {
+ cwd?: string;
+ currentSessionFile?: string;
+ currentTerminalId?: string;
+} = {}) {
+ const listed = await listSubagents({ status: ["finished", "failed"] });
+ // Capture every receipt before removing any terminal record.
+ const receipts = await Promise.all(listed.records.map(record => agentSubagent({ ...context, id: record.id })));
+ const results = [];
+ for (const receipt of receipts) {
+  try {
+   const removal = await rmSubagent(receipt.id);
+   results.push({ receipt, removed: true, removal });
+  } catch (error) {
+   results.push({ receipt, removed: false, error: error instanceof Error ? error.message : String(error) });
+  }
+ }
+ return { results, removed: results.filter(result => result.removed).length, failed: results.filter(result => !result.removed).length };
+}
+
+export async function showSubagent(id: string) {
+ const record = await resolveTerminalRecord(id);
+ await setTerminalVisibility(record.address, true);
+ return { ...terminalDetails(await resolveTerminalRecord(record.address)), visible: true };
+}
+
+export async function hideSubagent(id: string) {
+ const record = await resolveTerminalRecord(id);
+ await setTerminalVisibility(record.address, false);
+ return { ...terminalDetails(await resolveTerminalRecord(record.address)), visible: false };
 }
 
 export async function rmSubagent(id: string) {
@@ -849,6 +916,7 @@ export async function killSubagent(id: string, options: { reason?: string } = {}
 }
 
 export async function launchKeepSubagent(input: {
+	max?: number;
 	name: string;
 	prompt: string;
 	cwd?: string;
@@ -856,7 +924,10 @@ export async function launchKeepSubagent(input: {
 	parentId?: string;
 	labels?: Record<string, string>;
 }) {
-	const cwd = input.cwd?.trim() || process.cwd();
+	const cwd = normalizeCwd(input.cwd?.trim() || process.cwd());
+	return await withStationLock(cwd, async () => {
+	await checkCapacity(cwd, input.max);
+	if (!input.background) await requireHerdrWindow();
 	const command = process.env.HERDR_HC_BINARY?.trim() || "hc";
 	const args = [
 		"run",
@@ -864,6 +935,7 @@ export async function launchKeepSubagent(input: {
 		"--bg",
 		"--outlive-parent",
 		"--keep",
+		...(input.parentId ? ["--parent", input.parentId] : ["--no-parent"]),
 		...(input.background ? ["--no-notify"] : []),
 		"--name",
 		input.name,
@@ -892,11 +964,12 @@ export async function launchKeepSubagent(input: {
 				const parsed = JSON.parse(stdout) as { address?: string };
 				if (!parsed.address) throw new Error(`Missing terminal address in hc output: ${stdout}`);
 				await labelTerminal(parsed.address, {
-					"subagent.parentId": input.parentId ?? "",
+					...(input.parentId ? { "subagent.parentId": input.parentId } : {}),
 					"subagent.name": input.name,
 					"subagent.mode": "keep",
-					...(input.labels ?? {}),
+					...Object.fromEntries(Object.entries(input.labels ?? {}).filter(([key]) => key !== "parentId" && key !== "subagent.parentId")),
 				});
+				if (!input.background) await presentTerminal(parsed.address, cwd);
 				resolve({
 					address: parsed.address,
 					command,
@@ -909,5 +982,6 @@ export async function launchKeepSubagent(input: {
 				reject(error);
 			}
 		});
+	});
 	});
 }
