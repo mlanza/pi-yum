@@ -31,7 +31,7 @@ function harness(options = {}) {
    if (args[0] === 'get') data = JSON.stringify(records.find(r => r.address === args.at(-1)) ?? { address: args.at(-1) });
    if (args[0] === 'ls') data = JSON.stringify({ terminals: records });
    if (command === 'herdr-app' && args[1] === 'space.new') data = JSON.stringify({space:'space-1',tab:'bootstrap-tab',terminal:'bootstrap'});
-   if (command === 'herdr-app' && args[0] === 'ls') data = JSON.stringify({ spaces: options.noSpace && !createdSpace ? [] : [{ id:'space-1',folder:options.spaceFolder ?? process.cwd(),tabs: [{id:'bootstrap-tab',terminals: options.visible ? options.visible.map(id=>({terminal:id,pane:'pane-'+id})) : presented ? [{ terminal: 'new-agent', pane: 'pane-1' }] : [] }] }] });
+   if (command === 'herdr-app' && args[0] === 'ls') data = JSON.stringify({ spaces: options.spaces && !presented && !createdSpace ? options.spaces : options.noSpace && !createdSpace ? [] : [{ id:'space-1',folder:options.spaceFolder ?? process.cwd(),tabs: [{id:'bootstrap-tab',terminals: options.visible ? options.visible.map(id=>({terminal:id,pane:'pane-'+id})) : presented ? [{ terminal: 'new-agent', pane: 'pane-1' }] : [] }] }] });
    if (command === 'herdr-app' && options.appMissing) data = JSON.stringify({error:'window unavailable'});
    p.stdout.emit('data', data); p.emit('close', command === 'herdr-app' && options.appMissing ? 1 : 0, null);
   });
@@ -48,12 +48,14 @@ function harness(options = {}) {
    if (id.endsWith('station.ts')) return station;
    if (id.endsWith('paths.ts')) return paths;
    if (id.endsWith('startup-ack.ts')) return startupAck;
+   if (id.endsWith('init.ts')) return init;
    return require(id);
   }});
   return exports;
  };
  const paths = load('subagent/paths.ts');
  const startupAck = load('subagent/startup-ack.ts');
+ const init = load('subagent/init.ts');
  const station = load('subagent/station.ts');
  const core = load('subagent/subagent-core.ts');
  const extension = load('subagent/.pi/extensions/subagent/index.ts', { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
@@ -209,4 +211,17 @@ test('visible one-shot is registered in core and presented', async () => {
  assert.equal(result.content[0].text,'one-shot result');
  assert.ok(h.calls.some(a=>a[0]==='label' && a.includes('herdr.space=space-1')));
  assert.ok(!h.calls.some(a=>a[1]==='pane.focus'));
+});
+test('workspace name wins over a different workspace with a stale matching folder', async () => {
+ const cwd=process.cwd(), name=require('node:path').basename(cwd);
+ const h=harness({spaces:[{id:'wrong',name:'half-baked',folder:cwd,tabs:[]},{id:'right',name,folder:require('node:os').homedir(),tabs:[]}]});
+ await h.station.presentTerminal('new-agent',cwd);
+ assert.ok(h.calls.some(a=>a[0]==='label' && a.includes('herdr.space=right')));
+ assert.ok(!h.calls.some(a=>a[1]==='space.new'));
+});
+test('a differently named workspace does not qualify solely by matching folder', async () => {
+ const h=harness({spaces:[{id:'wrong',name:'half-baked',folder:process.cwd(),tabs:[]}]});
+ await h.station.presentTerminal('new-agent',process.cwd());
+ assert.ok(h.calls.some(a=>a[1]==='space.new'));
+ assert.ok(!h.calls.some(a=>a[0]==='label' && a.includes('herdr.space=wrong')));
 });

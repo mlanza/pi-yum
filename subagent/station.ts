@@ -83,12 +83,19 @@ export async function presentTerminal(terminal: string, cwd: string): Promise<st
  const snapshot = await app(["ls"]);
  const existing = findPane(snapshot, terminal);
  if (existing) return existing;
- let space = (snapshot.spaces ?? []).find((s: any) => s.machine == null && typeof s.folder === "string" && key(s.folder) === key(cwd));
+ const workspaceName = path.basename(cwd);
+ const localSpaces = (snapshot.spaces ?? []).filter((s: any) => s.machine == null);
+ const matchesName = (space: any) => typeof space.name === "string" && space.name.toLowerCase() === workspaceName.toLowerCase();
+ const matchesFolder = (space: any) => typeof space.folder === "string" && key(space.folder) === key(cwd);
+ // A stale folder on a differently named space must not mix workspaces.
+ let space = localSpaces.find((s: any) => matchesName(s) && matchesFolder(s))
+  ?? localSpaces.find(matchesName)
+  ?? localSpaces.find((s: any) => !s.name && matchesFolder(s));
  let bootstrapTab: string | undefined;
  if (!space) {
   // space.new requires an initial terminal. This short-lived placeholder is ours,
   // and its tab is closed only after the worker's own tab is confirmed.
-  const created = await app(["do", "space.new", JSON.stringify({ name: path.basename(cwd), folder: cwd, machine: "", argv: [process.execPath, "-e", "setInterval(()=>{},1000)"], focus: false })]);
+  const created = await app(["do", "space.new", JSON.stringify({ name: workspaceName, folder: cwd, machine: "", argv: [process.execPath, "-e", "setInterval(()=>{},1000)"], focus: false })]);
   const refreshed = await app(["ls"]);
   space = (refreshed.spaces ?? []).find((s: any) => s.id === created.space || s.tabs?.some((t: any) => t.terminals?.some((r: any) => r.terminal === created.terminal)));
   if (!space) throw new Error(`Cannot locate the new Herdr space for ${cwd}; worker ${terminal} still runs.`);

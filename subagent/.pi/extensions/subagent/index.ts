@@ -18,6 +18,7 @@ import {
 } from "../../../subagent-core.ts";
 
 import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "../../../station.ts";
+import { withInit } from "../../../init.ts";
 import { waitForStartupAck } from "../../../startup-ack.ts";
 import { normalizeCwd } from "../../../paths.ts";
 
@@ -307,6 +308,8 @@ async function labelTerminal(address: string, labels: Record<string, string>): P
 }
 
 async function spawnInteractiveKeepSubagent(input: {
+	init?: string[];
+	noProfile?: boolean;
 	name: string;
 	prompt: string;
 	cwd?: string;
@@ -350,8 +353,12 @@ async function spawnInteractiveKeepSubagent(input: {
 	});
 
 	await writeFile(promptPath, promptBody, { encoding: "utf8", mode: 0o600 });
+	const piIndex = args.indexOf("pi");
+	const gateFile = path.join(tempDir, "presented.ready");
+	const invocation = await withInit({ command: "pi", args: args.slice(piIndex + 1) }, input.init, tempDir, { noProfile: input.noProfile, gateFile });
+	const launchArgs = [...args.slice(0, piIndex), invocation.command, ...invocation.args];
 	return await new Promise((resolve, reject) => {
-		const child = spawn(command, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(command, launchArgs, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		child.stdout?.on("data", (chunk: Buffer | string) => {
@@ -378,12 +385,13 @@ async function spawnInteractiveKeepSubagent(input: {
 				});
 
 				if (!input.noNotify) await presentTerminal(parsed.address, cwd);
+				if (input.init?.length) await writeFile(gateFile, "ready", { mode: 0o600 });
 				await waitForStartupAck(parsed.address, promptPath, input.submit === false ? "stage" : "submit");
 				await rm(tempDir, { recursive: true, force: true });
 				resolve({
 					address: parsed.address,
 					command,
-					args: [...args],
+					args: [...launchArgs],
 					code: 0,
 					stdout,
 					stderr,
@@ -396,6 +404,8 @@ async function spawnInteractiveKeepSubagent(input: {
 }
 
 async function spawnVisibleHerdrAgent(input: {
+	init?: string[];
+	noProfile?: boolean;
 	submit?: boolean;
 	name: string;
 	prompt: string;
@@ -406,6 +416,8 @@ async function spawnVisibleHerdrAgent(input: {
 	labels?: Record<string, string>;
 }): Promise<{ address: string; command: string; args: string[]; code: number; stdout: string; stderr: string }> {
 	return await spawnInteractiveKeepSubagent({
+		init: input.init,
+		noProfile: input.noProfile,
 		name: input.name,
 		prompt: input.prompt,
 		cwd: input.cwd,
@@ -419,6 +431,8 @@ async function spawnVisibleHerdrAgent(input: {
 }
 
 async function runPrintSubagent(options: {
+	init?: string[];
+	noProfile?: boolean;
 	cwd: string;
 	name: string;
 	prompt: string;
@@ -443,7 +457,8 @@ async function runPrintSubagent(options: {
 
 	try {
 		await writeFile(promptPath, promptBody, { encoding: "utf8", mode: 0o600 });
-		const invocation = getPiInvocation(["-p", "--name", validateAgentName(options.name), `@${promptPath}`]);
+		const gateFile = path.join(tempDir, "presented.ready");
+		const invocation = await withInit(getPiInvocation(["-p", "--name", validateAgentName(options.name), `@${promptPath}`]), options.init, tempDir, { noProfile: options.noProfile, gateFile });
 		{
 			if (!options.background) await requireHerdrWindow();
 			const resultPath = path.join(tempDir, "result.json");
@@ -457,6 +472,7 @@ child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultPat
 			const launched = await runHcJson<{ address: string }>(args);
 			await labelTerminal(launched.address, { ...options.labels, "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
 			if (!options.background) await presentTerminal(launched.address, options.cwd);
+			if (options.init?.length) await writeFile(gateFile, "ready", { mode: 0o600 });
 			let output;
 			for (;;) {
 				try { output = JSON.parse(await readFile(resultPath, "utf8")); break; }
@@ -695,13 +711,16 @@ export default function (pi: ExtensionAPI) {
 			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
 			prompt: Type.Optional(Type.String({ description: "Initial task prompt." })),
+			init: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops launch; environment and cwd changes carry into Pi." })),
 			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires keep=true." })),
+			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for init commands; profiles load by default on Windows." })),
 			keep: Type.Optional(Type.Boolean({ description: "Keep the subagent session around after the task finishes." })),
 			background: Type.Optional(Type.Boolean({ description: "Launch without Herdr-visible presentation. Defaults to false." })),
 			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata for Herdr App." }))),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
+			if (params.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
 
 			if (params.submit === false && !params.keep) throw new Error("submit=false requires keep=true so the staged prompt remains available.");
 			if (!params.prompt?.trim() && !params.keep) {
@@ -730,6 +749,8 @@ export default function (pi: ExtensionAPI) {
 					prompt: params.prompt ?? "",
 					noNotify: background,
 					submit: params.submit ?? true,
+					init: params.init,
+					noProfile: params.noProfile,
 					labels,
 					parentId,
 				});
@@ -785,7 +806,7 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			const outputState = await runPrintSubagent({ cwd, name, prompt: params.prompt ?? "", labels, background: params.background ?? false, parentId });
+			const outputState = await runPrintSubagent({ cwd, name, prompt: params.prompt ?? "", labels, background: params.background ?? false, parentId, init: params.init, noProfile: params.noProfile });
 			const output = outputState.stdout.trim();
 			const stderr = outputState.stderr.trim();
 			const ok = outputState.exitCode === 0 && outputState.signal === null;

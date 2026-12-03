@@ -1,8 +1,10 @@
-#!/usr/bin/env -S deno run --no-config --no-lock --allow-read --allow-env --allow-run
+#!/usr/bin/env -S deno run --no-config --no-lock --allow-read --allow-write --allow-env --allow-run
 
 import { Command, EnumType } from "jsr:@cliffy/command@1.2.1";
 import { Table } from "jsr:@cliffy/table@1.0.0";
 import { agentSubagent, sweepSubagents, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
+
+import { launchSubagent, type LaunchOptions } from "./launch.ts";
 
 type JsonOptions = { json?: boolean; format?: "table" | "json" };
 
@@ -14,8 +16,8 @@ function printTable(value: object) {
   .render();
 }
 
-function wantsJson(opts: JsonOptions) {
- return opts.json || opts.format === "json";
+function wantsJson(opts: JsonOptions | void) {
+ return opts?.json || opts?.format === "json";
 }
 
 function printJson(value: unknown) {
@@ -46,7 +48,7 @@ async function listCommand(options: Parameters<typeof preprocessListOptions>[0])
  const parentIds = [parentId, opts.self ? selfId : undefined].filter((id): id is string => Boolean(id));
  const result = await listSubagents({ parentIds, descendants: opts.descendants, status: opts.status, visible: opts.visible, since: opts.since });
  if (wantsJson(opts)) return printJson(result);
- if (!result.records.length) return console.log("(no subagents)");
+ if (!result.records.length) return;
  new Table()
   .header(["ID", "NAME", "STATE", "MODE", "PARENT", "VISIBLE", "CWD"])
   .body(result.records.map(record => [record.id, record.name, record.state, record.keep ? "keep" : "print", record.parentId ?? "-", record.visible === undefined ? "unknown" : record.visible ? "yes" : "no", record.displayCwd ?? "-"]))
@@ -72,7 +74,7 @@ async function sessionCommand(opts: JsonOptions & { head?: number; tail?: number
  printTable(result);
 }
 
-async function removeCommand(opts: JsonOptions, id: string) {
+async function removeCommand(opts: JsonOptions | void, id: string) {
  const result = await rmSubagent(id);
  if (wantsJson(opts)) return printJson(result);
  printTable(result);
@@ -90,11 +92,23 @@ async function killCommand(opts: JsonOptions & { reason?: string }, id: string) 
  printTable(result);
 }
 
-async function sweepCommand(opts: JsonOptions) {
+async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels"> & { label?: string[]; profile?: boolean }) {
+ const labels: Record<string, string> = {};
+ for (const label of opts.label ?? []) {
+  const split = label.indexOf("=");
+  if (split < 1) throw new Error("--label requires key=value.");
+  labels[label.slice(0, split)] = label.slice(split + 1);
+ }
+ const result = await launchSubagent({ ...opts, labels, noProfile: opts.profile === false });
+ if (wantsJson(opts)) printJson(result);
+ else printTable(result);
+ if (result.state === "failed") Deno.exitCode = 1;
+}
+
+async function sweepCommand(opts: JsonOptions | void) {
  const result = await sweepSubagents(await sessionContext());
  if (wantsJson(opts)) printJson(result);
- else if (!result.results.length) console.log("(no terminated subagents)");
- else new Table()
+ else if (result.results.length) new Table()
   .header(["ID", "NAME", "STATE", "EXIT", "REMOVED", "CWD", "ERROR"])
   .body(result.results.map(item => [item.receipt.id, item.receipt.name, item.receipt.state, item.receipt.exitCode ?? "-", item.removed ? "yes" : "no", item.receipt.displayCwd ?? item.receipt.cwd ?? "-", "error" in item ? item.error ?? "-" : "-"]))
   .padding(2)
@@ -102,13 +116,13 @@ async function sweepCommand(opts: JsonOptions) {
  if (result.failed) Deno.exitCode = 1;
 }
 
-async function showCommand(opts: JsonOptions, id: string) {
+async function showCommand(opts: JsonOptions | void, id: string) {
  const result = await showSubagent(id);
  if (wantsJson(opts)) return printJson(result);
  printTable(result);
 }
 
-async function hideCommand(opts: JsonOptions, id: string) {
+async function hideCommand(opts: JsonOptions | void, id: string) {
  const result = await hideSubagent(id);
  if (wantsJson(opts)) return printJson(result);
  printTable(result);
@@ -122,6 +136,26 @@ const command = new Command()
  .globalOption("--format <format:outputFormat>", "Output format.", { default: "table" as const })
  .globalOption("--json", "Shortcut for --format json.")
  .action(() => command.showHelp());
+
+command.command("launch", new Command()
+ .description("Launch an independent Pi peer by default, or an owned child with --parent. One-shot launches wait for completion; --keep leaves the agent available for follow-up.")
+ .option("--max <count:integer>", "Maximum active agents in the target cwd.", { default: 1 })
+ .option("--parent <id:string>", "Owner terminal address/name, or self; omitted means independent peer.")
+ .option("--current-terminal-id <id:string>", "Explicit caller terminal for --parent self.")
+ .option("--name <name:string>", "Stable agent name; generated when omitted.")
+ .option("--cwd <path:string>", "Child working directory; defaults to the current directory.")
+ .option("--prompt <text:string>", "Initial task; required unless --keep.")
+ .option("--init <command:string>", "Run after tab presentation, before Pi in the same shell; repeat for ordered commands. PowerShell on Windows, sh elsewhere. Failure stops launch; environment/cwd changes carry into Pi.", { collect: true })
+ .option("--no-profile", "Skip PowerShell profiles for init commands; profiles load by default on Windows.")
+ .option("--submit <value:boolean>", "Submit the startup prompt; false stages it and requires --keep.", { default: true })
+ .option("--keep", "Keep the agent available after its initial task.")
+ .option("--background", "Launch without a pane in Herdr App.")
+ .option("--label <label:string>", "Bookkeeping key=value; repeat for multiple labels.", { collect: true })
+ .option("--pi-binary <path:string>", "Pi executable; defaults to SUBAGENT_PI_BINARY or pi on PATH.")
+ .example("One-shot review", "subagent launch --prompt 'Review the changes' --format json")
+ .example("Owned persistent worker", "subagent launch --parent self --name reviewer --keep --prompt 'Review the changes'")
+ .example("Stage a prompt", "subagent launch --keep --submit false --prompt 'Wait for approval'")
+ .action(launchCommand));
 
 command.command("list", new Command()
  .description("List subagents. Filters combine with AND; statuses and shortcuts combine with OR.")

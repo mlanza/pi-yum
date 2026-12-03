@@ -16,6 +16,7 @@ export const listSubagents=async options=>({options,records:[
  {id:'b',name:'hidden',state:'finished',keep:false,visible:false,displayCwd:'cwd'},
  {id:'c',name:'unchecked',state:'failed',keep:false,displayCwd:'cwd'}]});
 export const formatDisplayPath=x=>x;
+export const resolveTerminalRecord=async id=>({address:id,state:'live'});
 export const resolveCurrentTerminalAddress=async()=> 'self';
 export const resolveCurrentSessionFile=async()=>undefined;
 export const agentSubagent=async()=>({});

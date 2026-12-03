@@ -55,7 +55,7 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
 - `cwd?: string`
   - Working directory for the child.
   - Defaults to the caller’s current working directory.
-  - Visible workers get a new tab in an existing local space for this folder; if none exists, create a named space for it with `focus: false`. Do not focus worker panes or select their tabs/spaces; leave the person's current work in the forefront. Confirm the worker pane before reporting success.
+  - Keep workspace tabs homogeneous: workers for the same workspace belong together, not in another workspace merely because its folder setting happens to match. The workspace name is the target cwd's final folder name. Prefer a local space matching both name and folder, then its name, then an unnamed space matching its folder; otherwise create a named space with `focus: false`. A differently named space is never selected solely by folder. Name-only matching accommodates stale space folder settings; identical folder basenames in different projects remain ambiguous. Do not focus worker panes or select their tabs/spaces; leave the person's current work in the forefront. Confirm the worker pane before reporting success.
 - `prompt?: string`
   - Initial task prompt.
   - Required when `keep` is `false`.

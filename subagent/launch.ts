@@ -1,0 +1,107 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { normalizeCwd } from "./paths.ts";
+import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "./station.ts";
+import { resolveCurrentTerminalAddress, resolveTerminalRecord, formatDisplayPath } from "./subagent-core.ts";
+import { withInit } from "./init.ts";
+import { waitForStartupAck } from "./startup-ack.ts";
+
+export type LaunchOptions = {
+ max?: number; parent?: string; name?: string; cwd?: string; prompt?: string;
+ submit?: boolean; keep?: boolean; background?: boolean; labels?: Record<string, string>;
+ piBinary?: string; currentTerminalId?: string; init?: string[]; noProfile?: boolean;
+};
+
+async function hc(args: string[], cwd: string) {
+ const binary = process.env.HERDR_HC_BINARY?.trim() || "hc";
+ const output = await new Promise<string>((resolve, reject) => {
+  const child = spawn(binary, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  child.stdout.on("data", chunk => stdout += chunk);
+  child.stderr.on("data", chunk => stderr += chunk);
+  child.on("error", reject);
+  child.on("close", code => code === 0 ? resolve(stdout) : reject(new Error(`${binary} ${args[0]} failed: ${stderr || stdout}`)));
+ });
+ const result = JSON.parse(output);
+ if (result.error) throw new Error(typeof result.error === "string" ? result.error : JSON.stringify(result.error));
+ return result;
+}
+
+export async function launchSubagent(input: LaunchOptions) {
+ if (input.submit === false && !input.keep) throw new Error("submit=false requires keep=true.");
+ if (!input.prompt?.trim() && !input.keep) throw new Error("launch requires a prompt when keep is false.");
+ if (input.parent !== undefined && !input.parent.trim()) throw new Error("parent must be self or a terminal reference; omit it for a peer.");
+ if (input.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
+ const cwd = normalizeCwd(input.cwd ?? process.cwd());
+ const name = input.name?.trim() || `subagent-${Math.random().toString(36).slice(2, 10)}`;
+ if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) throw new Error("Agent name must match ^[a-z][a-z0-9_-]{0,31}$.");
+ const parentId = input.parent === undefined ? undefined : input.parent.trim() === "self"
+  ? input.currentTerminalId ?? await resolveCurrentTerminalAddress()
+  : (await resolveTerminalRecord(input.parent.trim())).address;
+ const labels = { ...input.labels };
+ for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
+ const pi = input.piBinary?.trim() || process.env.SUBAGENT_PI_BINARY?.trim() || "pi";
+ return await withStationLock(cwd, async () => {
+  await checkCapacity(cwd, input.max);
+  if (!input.background) await requireHerdrWindow();
+  const folder = await mkdtemp(path.join(os.tmpdir(), "subagent-launch-"));
+  const promptFile = path.join(folder, "prompt.md");
+  const gateFile = path.join(folder, "presented.ready");
+  const initOptions = { noProfile: input.noProfile, gateFile };
+  const prompt = [
+   input.keep ? "You are a keep-mode subagent in Herdr App. Remain available after the task. Use pi-intercom for coordination." : "# Subagent task",
+   `Name: ${name}`, `Working directory: ${cwd}`,
+   parentId ? `Parent terminal: ${parentId}` : "Relationship: independent peer (no owner)",
+   ...Object.entries(labels).map(([key, value]) => `${key}: ${value}`),
+   "", "Task:", input.prompt ?? "Remain available for follow-up.", "",
+  ].join("\n");
+  await writeFile(promptFile, prompt, { encoding: "utf8", mode: 0o600 });
+  const base = ["run", "--json", "--bg", "--keep", "--outlive-parent", ...(parentId ? ["--parent", parentId] : ["--no-parent"]), ...(input.background ? ["--no-notify"] : []), "--name", name, "--cwd", cwd];
+  let terminalId: string | undefined;
+  try {
+   let argv: string[];
+   const resultFile = path.join(folder, "result.json");
+   if (input.keep) {
+    const invocation = await withInit({ command: pi, args: ["--extension", fileURLToPath(new URL("./startup-prompt.ts", import.meta.url)), "--subagent-prompt-file", promptFile, "--subagent-prompt-mode", input.submit === false ? "stage" : "submit"] }, input.init, folder, initOptions);
+    argv = [invocation.command, ...invocation.args];
+   } else {
+    const runner = path.join(folder, "runner.cjs");
+    // Node runs the wrapper even when this launcher is hosted by Deno.
+    const invocation = await withInit({ command: pi, args: ["-p", "--name", name, `@${promptFile}`] }, input.init, folder, initOptions);
+    await writeFile(runner, `const {spawn}=require('node:child_process');const fs=require('node:fs');
+const child=spawn(${JSON.stringify(invocation.command)},${JSON.stringify(invocation.args)},{env:{...process.env,SUBAGENT_CHILD:'1'},stdio:['ignore','pipe','pipe']});
+let stdout='',stderr='';child.stdout.on('data',c=>{stdout+=c;process.stdout.write(c)});child.stderr.on('data',c=>{stderr+=c;process.stderr.write(c)});
+child.on('error',e=>{fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({stdout,stderr:String(e),exitCode:1,signal:null}));process.exitCode=1});
+child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({stdout,stderr,exitCode,signal}));process.exitCode=exitCode||0});`);
+    argv = ["node", runner];
+   }
+   const args = [...base, ...argv];
+   const launched = await hc(args, cwd);
+   if (!launched.address) throw new Error("hc did not return a terminal address.");
+   terminalId = launched.address;
+   await hc(["label", terminalId!, ...Object.entries({ ...labels, "subagent.name": name, "subagent.mode": input.keep ? "keep" : "print", ...(parentId ? { "subagent.parentId": parentId } : {}) }).map(([key, value]) => `${key}=${value}`)], cwd);
+   if (!input.background) await presentTerminal(terminalId!, cwd);
+   // Presentation (including the initial tab name) is complete before init runs.
+   if (input.init?.length) await writeFile(gateFile, "ready", { mode: 0o600 });
+   let output: { stdout?: string; stderr?: string; exitCode?: number | null; signal?: string | null } = {};
+   if (input.keep) await waitForStartupAck(terminalId!, promptFile, input.submit === false ? "stage" : "submit");
+   else for (;;) {
+    try { output = JSON.parse(await readFile(resultFile, "utf8")); break; }
+    catch (error) {
+     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+     if ((await resolveTerminalRecord(terminalId!)).state === "finished") throw new Error(`Worker ${terminalId} exited without a result.`);
+     await new Promise(resolve => setTimeout(resolve, 100));
+    }
+   }
+   await rm(folder, { recursive: true, force: true });
+   return { id: terminalId!, name, state: input.keep ? "running" : output.exitCode === 0 && !output.signal ? "finished" : "failed", mode: input.keep ? "keep" : "print", keep: Boolean(input.keep), background: Boolean(input.background), visible: !input.background, parentId, cwd, displayCwd: formatDisplayPath(cwd), labels, launch: { command: process.env.HERDR_HC_BINARY || "hc", args }, ...output };
+  } catch (error) {
+   // A launched worker may still need its files; do not remove them or launch a duplicate.
+   if (!terminalId) await rm(folder, { recursive: true, force: true });
+   throw new Error(`${error instanceof Error ? error.message : String(error)}${terminalId ? ` Terminal: ${terminalId}; startup files: ${folder}. Do not launch a duplicate.` : ""}`);
+  }
+ });
+}

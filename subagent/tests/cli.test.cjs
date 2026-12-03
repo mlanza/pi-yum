@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {execFileSync,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
 
-for (const command of ['', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'sweep']) {
+for (const command of ['', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'sweep', 'launch']) {
  test(`Deno CLI ${command || 'root'} help exits cleanly`,()=>{
   const output=execFileSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','--allow-run','subagent/subagent.ts',...(command?[command]:[]),'--help'],{encoding:'utf8',timeout:30000});
   const plain=output.replace(/\x1b\[[0-9;]*m/g,'');
@@ -26,7 +26,7 @@ for (const command of ['', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm'
  });
 }
 for (const args of [
- ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
+ ['launch'], ['launch','--keep','--max','0'], ['launch','--submit','false','--prompt','test'], ['launch','--keep','--name','bad name'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
  ['session','t1'], ['session','t1','--head','nope'], ['session','t1','--head','1.5'],
  ['session','t1','--head','-1'], ['session','t1','--tail','-1'],
  ['session','t1','--tail','1','--format','bogus'],
