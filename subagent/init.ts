@@ -2,6 +2,24 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { validateShellOptions } from "./harness.ts";
 
+let cachedInitShell: "pwsh" | "bash" | "zsh" | "sh" | undefined;
+
+function basenameShell(value?: string): string | undefined {
+ const name = path.basename(value?.trim() || "").toLowerCase();
+ return name || undefined;
+}
+
+export function resolveInitShell(): "pwsh" | "bash" | "zsh" | "sh" {
+ const override = process.env.SUBAGENT_INIT_SHELL?.trim().toLowerCase();
+ if (override === "pwsh" || override === "powershell") return "pwsh";
+ if (override === "bash" || override === "zsh" || override === "sh") return override;
+ if (cachedInitShell) return cachedInitShell;
+ if (process.platform === "win32") return cachedInitShell = "pwsh";
+ const shell = basenameShell(process.env.SHELL);
+ if (shell === "bash" || shell === "zsh" || shell === "sh") return cachedInitShell = shell;
+ return cachedInitShell = process.platform === "darwin" ? "zsh" : "sh";
+}
+
 // Init and Pi share a shell, preserving environment and working-directory changes.
 export async function withInit(
  invocation: { command: string; args: string[] },
@@ -12,7 +30,8 @@ export async function withInit(
  validateShellOptions(options.dissolve, init);
  if (options.dissolve) return invocation;
  if (init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
- if (process.platform === "win32") {
+ const shell = resolveInitShell();
+ if (shell === "pwsh") {
   const quote = (text: string) => `'${text.replaceAll("'", "''")}'`;
   const file = path.join(folder, "init.ps1");
   const script = [
@@ -39,13 +58,17 @@ export async function withInit(
   `while [ ! -f ${quote(options.gateFile)} ]; do gate_attempt=$((gate_attempt + 1)); if [ "$gate_attempt" -ge 600 ]; then echo 'Timed out waiting for terminal presentation.' >&2; exit 1; fi; sleep 0.1; done`,
  ] : [];
  const pi = [invocation.command, ...invocation.args].map(quote).join(" ");
- // POSIX interactive sh sources ENV in its own scope: init, Pi, and the
- // subsequent prompt share shell variables, functions, environment, and cwd.
- // Do not exec Pi (or a fresh shell after init), which would discard that scope.
+ const restartShell = quote(shell);
+ // POSIX-style shells do not have a direct equivalent to PowerShell's -NoExit.
+ // Run the startup file directly, then hand the terminal back to an
+ // interactive shell after Pi exits so the pane stays alive.
  await writeFile(file, [
-  ...(options.keep ? ["unset ENV"] : []),
-  "set -e", ...gate, ...(init ?? []),
-  ...(options.keep ? ["set +e", pi] : [pi]), "",
+  "unset ENV",
+  "set -e",
+  ...gate,
+  ...(init ?? []),
+  ...(options.keep ? ["set +e", pi, `exec ${restartShell} -i`] : [pi]),
+  "",
  ].join("\n"), { encoding: "utf8", mode: 0o600 });
- return { command: "sh", args: options.keep ? ["-c", `ENV=${quote(file)} exec sh -i`] : [file] };
+ return { command: shell, args: [file] };
 }
