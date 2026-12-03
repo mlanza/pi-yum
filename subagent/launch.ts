@@ -7,12 +7,13 @@ import { normalizeCwd } from "./paths.ts";
 import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "./station.ts";
 import { resolveCurrentTerminalAddress, resolveTerminalRecord, formatDisplayPath } from "./subagent-core.ts";
 import { withInit } from "./init.ts";
+import { resolveHarness, validateShellOptions } from "./harness.ts";
 import { waitForStartupAck } from "./startup-ack.ts";
 
 export type LaunchOptions = {
  max?: number; parent?: string; name?: string; cwd?: string; prompt?: string;
  submit?: boolean; keep?: boolean; background?: boolean; labels?: Record<string, string>;
- piBinary?: string; currentTerminalId?: string; init?: string[]; noProfile?: boolean;
+ piBinary?: string; harness?: string; dissolve?: boolean; currentTerminalId?: string; init?: string[]; noProfile?: boolean;
 };
 
 async function hc(args: string[], cwd: string) {
@@ -31,6 +32,8 @@ async function hc(args: string[], cwd: string) {
 }
 
 export async function launchSubagent(input: LaunchOptions) {
+ validateShellOptions(input.dissolve, input.init);
+ const pi = resolveHarness(input.harness, input.piBinary);
  if (input.submit === false && !input.keep) throw new Error("submit=false requires keep=true.");
  if (input.submit !== false && !input.prompt?.trim()) throw new Error("launch requires a prompt when submitting.");
  if (input.parent !== undefined && !input.parent.trim()) throw new Error("parent must be self or a terminal reference; omit it for a peer.");
@@ -43,14 +46,13 @@ export async function launchSubagent(input: LaunchOptions) {
   : (await resolveTerminalRecord(input.parent.trim())).address;
  const labels = { ...input.labels };
  for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
- const pi = input.piBinary?.trim() || process.env.SUBAGENT_PI_BINARY?.trim() || "pi";
  return await withStationLock(cwd, async () => {
   await checkCapacity(cwd, input.max);
   if (!input.background) await requireHerdrWindow();
   const folder = await mkdtemp(path.join(os.tmpdir(), "subagent-launch-"));
   const promptFile = path.join(folder, "prompt.md");
   const gateFile = path.join(folder, "presented.ready");
-  const initOptions = { noProfile: input.noProfile, gateFile };
+  const initOptions = { noProfile: input.noProfile, gateFile, keep: Boolean(input.keep), dissolve: input.dissolve };
   const prompt = !input.prompt?.trim() ? "" : [
    `Name: ${name}`, `Working directory: ${cwd}`,
    parentId ? `Parent terminal: ${parentId}` : "Relationship: independent peer (no owner)",
@@ -89,7 +91,7 @@ child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultFil
    await hc(["label", terminalId!, ...Object.entries({ ...labels, "subagent.name": name, "subagent.mode": input.keep ? "keep" : "print", ...(parentId ? { "subagent.parentId": parentId } : {}) }).map(([key, value]) => `${key}=${value}`)], cwd);
    if (!input.background) await presentTerminal(terminalId!, cwd);
    // Presentation (including the initial tab name) is complete before init runs.
-   if (input.init?.length) await writeFile(gateFile, "ready", { mode: 0o600 });
+   await writeFile(gateFile, "ready", { mode: 0o600 });
    let output: { stdout?: string; stderr?: string; exitCode?: number | null; signal?: string | null } = {};
    if (input.keep) await waitForStartupAck(terminalId!, promptFile, input.submit === false ? "stage" : "submit");
    else for (;;) {

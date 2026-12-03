@@ -8,8 +8,27 @@ const {spawnSync}=require('node:child_process');
 const ts=require('../../node_modules/typescript');
 const exportsObject={};
 const code=ts.transpileModule(fs.readFileSync('subagent/init.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
-vm.runInNewContext(code,{exports:exportsObject,require,process});
+const harnessExports={};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('subagent/harness.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:harnessExports,process});
+vm.runInNewContext(code,{exports:exportsObject,require:id=>id.endsWith('harness.ts')?harnessExports:require(id),process});
 const {withInit}=exportsObject;
+
+test('dissolve directly invokes Pi and rejects init',async()=>{
+ const invocation={command:'custom-pi',args:['-p','task']};
+ assert.equal(await withInit(invocation,[],os.tmpdir(),{dissolve:true}),invocation);
+ await assert.rejects(withInit(invocation,['echo setup'],os.tmpdir(),{dissolve:true}),/cannot be combined with init/);
+});
+test('harness defaults, overrides, legacy environment, and blank validation',()=>{
+ const prior=process.env.SUBAGENT_PI_BINARY;
+ try {
+  delete process.env.SUBAGENT_PI_BINARY;
+  assert.equal(harnessExports.resolveHarness(),'pi');
+  process.env.SUBAGENT_PI_BINARY='legacy-pi';
+  assert.equal(harnessExports.resolveHarness(),'legacy-pi');
+  assert.equal(harnessExports.resolveHarness(' custom-pi '),'custom-pi');
+  assert.throws(()=>harnessExports.resolveHarness(' '),/nonblank/);
+ } finally {if(prior===undefined)delete process.env.SUBAGENT_PI_BINARY;else process.env.SUBAGENT_PI_BINARY=prior;}
+});
 
 test('init commands preserve order, environment, cwd, and literal Pi arguments',async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-init-test-'));
@@ -35,16 +54,21 @@ test('failed init prevents later commands and Pi from starting',async()=>{
  }finally{fs.rmSync(folder,{recursive:true,force:true});}
 });
 
-test('no init preserves direct invocation',async()=>{
- const invocation={command:'pi',args:['-p','Joke?']};
- assert.equal(await withInit(invocation,[],os.tmpdir()),invocation);
+test('no init still launches Pi through a shell',async()=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-shell-test-'));
+ try {
+  const invocation=await withInit({command:process.execPath,args:['-e','console.log("PI_STARTED")']},[],folder,{noProfile:true});
+  assert.equal(invocation.command,process.platform==='win32'?'pwsh':'sh');
+  const result=spawnSync(invocation.command,invocation.args,{encoding:'utf8',timeout:10000});
+  assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/PI_STARTED/);
+ } finally {fs.rmSync(folder,{recursive:true,force:true});}
 });
 
-test('init waits for presentation gate before executing',async()=>{
+for(const useInit of [false,true]) test(`shell waits for presentation gate (init=${useInit})`,async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-init-gate-'));
  try {
   const gateFile=path.join(folder,'presented.ready');
-  const invocation=await withInit({command:process.execPath,args:['-e','console.log("PI_STARTED")']},[process.platform==='win32'?"Write-Output 'INIT_STARTED'":"echo INIT_STARTED"],folder,{noProfile:true,gateFile});
+  const invocation=await withInit({command:process.execPath,args:['-e','console.log("PI_STARTED")']},useInit?[process.platform==='win32'?"Write-Output 'INIT_STARTED'":"echo INIT_STARTED"]:[],folder,{noProfile:true,gateFile});
   const {spawn}=require('node:child_process');
   const child=spawn(invocation.command,invocation.args);
   let stdout='',stderr='';
@@ -54,8 +78,39 @@ test('init waits for presentation gate before executing',async()=>{
   assert.equal(stdout,'','nothing executes before presentation');
   fs.writeFileSync(gateFile,'ready');
   assert.equal(await done,0,stderr);
-  assert.match(stdout,/INIT_STARTED[\s\S]*PI_STARTED/);
+  assert.match(stdout,useInit?/INIT_STARTED[\s\S]*PI_STARTED/:/PI_STARTED/);
  } finally {fs.rmSync(folder,{recursive:true,force:true});}
+});
+
+for(const useInit of [false,true]) test(`interactive shell survives Pi exit and keeps its scope (init=${useInit})`,{timeout:15000},async()=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-shell-live-'));
+ const target=path.join(folder,'child');fs.mkdirSync(target);
+ const win=process.platform==='win32';
+ const quote=s=>"'"+s.replaceAll("'",win?"''":"'\\''")+"'";
+ let child;
+ try {
+  const init=useInit?(win?["$env:SUBAGENT_INIT_TEST='retained'","$shellLocal='same-scope'",`Set-Location ${quote(target)}`]:["export SUBAGENT_INIT_TEST=retained","shellLocal=same-scope",`cd ${quote(target)}`]):[];
+  const invocation=await withInit({command:process.execPath,args:['-e','console.log("PI_EXITED");process.exit(7)']},init,folder,{noProfile:true,keep:true});
+  child=require('node:child_process').spawn(invocation.command,invocation.args,{cwd:folder,env:{...process.env,SUBAGENT_INIT_TEST:''}});
+  let stdout='',stderr='';child.stdout.on('data',data=>stdout+=data);child.stderr.on('data',data=>stderr+=data);
+  const done=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
+  const wait=async predicate=>{const deadline=Date.now()+10000;while(!predicate()){assert.ok(Date.now()<deadline,stdout+'\n'+stderr);await new Promise(r=>setTimeout(r,30));}};
+  await wait(()=>stdout.includes('PI_EXITED'));
+  await new Promise(r=>setTimeout(r,200));
+  assert.equal(child.exitCode,null,'Pi exit must not close the shell');
+  const resultFile=path.join(folder,'scope.json');
+  const probe='require("node:fs").writeFileSync(process.argv[1],JSON.stringify({value:process.env.SUBAGENT_INIT_TEST,cwd:process.cwd(),local:process.argv[2]}))';
+  child.stdin.write(`${win?'& ':''}${quote(process.execPath)} ${quote('-e')} ${quote(probe)} ${quote(resultFile)} "$shellLocal"\n`);
+  await wait(()=>fs.existsSync(resultFile));
+  const data=JSON.parse(fs.readFileSync(resultFile,'utf8'));
+  assert.equal(data.cwd,useInit?target:folder);
+  assert.equal(data.value,useInit?'retained':'');
+  assert.equal(data.local,useInit?'same-scope':'');
+  child.stdin.end('exit 0\n');assert.equal(await done,0,stderr);
+ } finally {
+  if(child?.exitCode===null)child.kill();
+  fs.rmSync(folder,{recursive:true,force:true});
+ }
 });
 
 test('PowerShell profiles load by default and can be disabled',async()=>{

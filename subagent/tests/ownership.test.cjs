@@ -20,9 +20,11 @@ function harness(options = {}) {
    let data = '{}';
    if (args[0] === 'run') {
     data = JSON.stringify({ address: 'new-agent' });
-    if (args.includes('--subagent-prompt-file')) {
-     const file = args[args.indexOf('--subagent-prompt-file')+1];
-     const mode = args[args.indexOf('--subagent-prompt-mode')+1];
+    const scriptPath = args.includes('-File') ? args[args.indexOf('-File')+1] : args.includes('-NoExit') ? args.at(-1).match(/\. '([^']+)'/)[1] : args.at(-1).match(/ENV='([^']+)'/)?.[1];
+    const script = scriptPath ? fs.readFileSync(scriptPath,'utf8') : '';
+    if (script.includes('--subagent-prompt-file') || args.includes('--subagent-prompt-file')) {
+     const file = script ? script.match(/'--subagent-prompt-file' '([^']+)'/)[1] : args[args.indexOf('--subagent-prompt-file')+1];
+     const mode = script ? script.match(/'--subagent-prompt-mode' '([^']+)'/)[1] : args[args.indexOf('--subagent-prompt-mode')+1];
      prompts.push({text:fs.readFileSync(file,'utf8'),mode});
      fs.writeFileSync(file+'.ready',JSON.stringify({mode}));
     }
@@ -49,18 +51,25 @@ function harness(options = {}) {
    if (id.endsWith('paths.ts')) return paths;
    if (id.endsWith('startup-ack.ts')) return startupAck;
    if (id.endsWith('init.ts')) return init;
+   if (id.endsWith('harness.ts')) return harnessSettings;
    return require(id);
   }});
   return exports;
  };
  const paths = load('subagent/paths.ts');
- const startupAck = load('subagent/startup-ack.ts');
+ const ack = load('subagent/startup-ack.ts');
+ const startupAck = { ...ack, async waitForStartupAck(id,file,mode) {
+  assert.ok(fs.existsSync(require('node:path').join(require('node:path').dirname(file),'presented.ready')), 'presentation gate must open even without init');
+  return ack.waitForStartupAck(id,file,mode);
+ } };
+ const harnessSettings = load('subagent/harness.ts');
  const init = load('subagent/init.ts');
  const station = load('subagent/station.ts');
  const core = load('subagent/subagent-core.ts');
  const extension = load('subagent/.pi/extensions/subagent/index.ts', { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
  extension.default({ registerTool(t) { tools[t.name] = t; } });
- return { calls, tools, core, station, prompts };
+ const cli = load('subagent/launch.ts', core);
+ return { calls, tools, core, station, prompts, cli };
 }
 for (const parent of [undefined, 'self', 'owner']) test(`launch ownership: ${parent ?? 'peer'}`, async () => {
  const { calls, tools, prompts } = harness();
@@ -140,6 +149,32 @@ test('global discovery includes peers; ownership filters exclude them', async ()
  assert.deepEqual(Array.from((await core.listSubagents({ parentId: 'owner', descendants: true })).records, r => r.id), ['child', 'grandchild']);
 });
 const launch = (h, params = {}) => h.tools.subagent.execute('', {keep:true,name:'worker',prompt:'Wait.',...params}, undefined, undefined, {cwd:process.cwd()});
+test('dissolve launches selected harness directly while preserving startup mode', async () => {
+ const h=harness();await launch(h,{dissolve:true,harness:'custom-pi',submit:false});
+ const run=h.calls.find(a=>a[0]==='run');
+ assert.equal(run[run.indexOf('--extension')-1],'custom-pi');
+ assert.equal(h.prompts[0].mode,'stage');
+});
+test('CLI launch shares dissolve and harness executable selection', async () => {
+ const h=harness();
+ await h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi'});
+ const run=h.calls.find(a=>a[0]==='run');
+ assert.equal(run[run.indexOf('--extension')-1],'custom-pi');
+ assert.equal(h.prompts[0].mode,'submit');
+});
+test('invalid CLI shell/harness options fail before launch', async () => {
+ for(const params of [{dissolve:true,init:['echo setup']},{harness:' '}]) {
+  const h=harness();await assert.rejects(h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',...params}),/cannot be combined|nonblank/);
+  assert.equal(h.calls.length,0);
+ }
+});
+test('invalid shell/harness options fail before launch', async () => {
+ for(const params of [{dissolve:true,init:['echo setup']},{harness:' '}]) {
+  const h=harness();await assert.rejects(launch(h,params),/cannot be combined|nonblank/);
+  assert.equal(h.calls.length,0);
+ }
+});
+
 test('existing cwd space: new tab through space label, not current-tab placement', async () => {
  const h = harness(); await launch(h);
  assert.ok(h.calls.some(a => a[0] === 'label' && a.includes('herdr.space=space-1') && a.includes('herdr.tab=')));

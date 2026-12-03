@@ -8,7 +8,7 @@ Subagent inspection commands. The CLI runs on Deno and uses Cliffy for every com
 
 Deno must be on `PATH`. From this repository, run `./subagent/bin/subagent --help`, or add `subagent/bin` to `PATH` to use `subagent --help`.
 
-The launcher grants file-read, environment, and subprocess permissions. It uses `--no-config --no-lock` so unrelated Deno configuration in the current directory does not affect the CLI. No Bun runtime is required.
+The shared launcher grants file-read/write, environment, subprocess, and native home-directory lookup (`--allow-sys=homedir`) permissions. Every convenience entry point delegates to it. It uses `--no-config --no-lock` so unrelated Deno configuration in the current directory does not affect the CLI. No Bun runtime is required.
 
 ## Commands
 

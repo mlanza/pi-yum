@@ -43,6 +43,16 @@ test('Cliffy accepts all list flags together',()=>{
  assert.equal(result.status,1);
  assert.match(result.stderr,/Requires run access/);
 });
+test('shared launcher permits native home lookup for presentation and display paths',()=>{
+ const source=fs.readFileSync('subagent/bin/subagent','utf8');
+ const flags=source.match(/exec deno run (.*?) "\$script_dir\/subagent\.ts"/)[1].split(/\s+/);
+ assert.ok(flags.includes('--allow-sys=homedir'));
+ const pathsUrl=require('node:url').pathToFileURL(require('node:path').resolve('subagent/paths.ts')).href;
+ const env={...process.env};delete env.HOME;
+ const result=spawnSync('deno',['run',...flags,'-'],{encoding:'utf8',timeout:30000,env,input:`import os from 'node:os';import {displayCwd} from ${JSON.stringify(pathsUrl)}; console.log(displayCwd(os.homedir()));`});
+ assert.equal(result.status,0,result.stderr);
+ assert.equal(result.stdout.trim(),'~');
+});
 test('convenience commands use the shared Deno launcher',()=>{
  assert.match(fs.readFileSync('subagent/bin/subagent','utf8'),/exec deno run/);
  for(const command of ['list','agent','session','interrupt','kill','rm']) {

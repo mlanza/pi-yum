@@ -69,6 +69,18 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - `false` = self-closing one-shot form.
   - `true` = long-lived/reviewable form.
   - If `prompt` is omitted, `keep` must be `true`.
+- `dissolve?: boolean`
+  - Default: `false`: run inside a shell. In keep-mode, the same shell remains interactive after Pi exits; init environment, cwd, variables, and functions stay in that shell. Print-mode still exits and returns captured output.
+  - `true`: invoke the harness directly, with no shell left after it exits. Cannot be combined with `init`; validation fails before launch.
+  - Direct invocation opts out of shell-side startup gating; Herdr presentation and Pi startup acknowledgment still occur.
+  - CLI: `--dissolve`.
+- `harness?: string`
+  - Pi-compatible executable name or path, shared by the extension and CLI (`--harness <executable>`).
+  - Defaults to `SUBAGENT_PI_BINARY` when set, otherwise `pi`. An explicit value wins; blank values are rejected.
+  - This selects an executable, not a new agent protocol: Pi CLI flags and the startup-extension protocol remain required.
+- `init?: string[]`
+  - Ordered shell commands before Pi; environment and cwd changes carry into Pi. Requires `dissolve: false`.
+  - CLI: repeat `--init <command>`. Windows PowerShell loads profiles by default; `noProfile: true` / `--no-profile` skips them. Unix uses POSIX sh.
 - `background?: boolean`
   - Optional presentation toggle.
   - Default: `false`.
