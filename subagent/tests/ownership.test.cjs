@@ -72,7 +72,18 @@ for (const parent of [undefined, 'self', 'owner']) test(`launch ownership: ${par
  const label = calls.find(a => a[0] === 'label');
  assert.equal(label.some(a => a.startsWith('subagent.parentId=')), parent !== undefined);
  const staged = prompts[0].text;
- assert.equal(staged.includes('Report to your parent'), parent !== undefined);
+ assert.equal(staged.includes('Report results to your parent at Herdr terminal owner'), parent !== undefined);
+ assert.equal(staged.includes('resolving its Pi session from the Herdr terminal address'), parent !== undefined);
+ assert.equal(staged.includes("You are an agent: an independent peer with no owner."), parent === undefined);
+ assert.equal(staged.includes("You are a subagent: an owned child."), parent !== undefined);
+ assert.equal(staged.includes("Follow the task's coordination instructions."), parent === undefined);
+ assert.ok(!staged.includes('You are a subagent in Herdr App.'));
+ assert.ok(!staged.includes('remain available for later questions'));
+ assert.ok(!staged.includes('must remain visible'));
+ assert.ok(!staged.includes('keep-mode'));
+ assert.ok(!staged.includes('Intercom contract:'));
+ assert.ok(!staged.includes('The `intercom` tool is available'));
+ assert.ok(!staged.includes('Do not explain how intercom works'));
 });
 test('list filters compose by AND across every combination', async () => {
  const records=[

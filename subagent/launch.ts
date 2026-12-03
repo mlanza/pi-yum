@@ -52,9 +52,13 @@ export async function launchSubagent(input: LaunchOptions) {
   const gateFile = path.join(folder, "presented.ready");
   const initOptions = { noProfile: input.noProfile, gateFile };
   const prompt = !input.prompt?.trim() ? "" : [
-   input.keep ? "You are a keep-mode subagent in Herdr App. Remain available after the task. Use pi-intercom for coordination." : "# Subagent task",
    `Name: ${name}`, `Working directory: ${cwd}`,
    parentId ? `Parent terminal: ${parentId}` : "Relationship: independent peer (no owner)",
+   ...(parentId ? [
+    "You are a subagent: an owned child.",
+    `Report results to your parent at Herdr terminal ${parentId}; ask your parent when a decision or clarification is needed.`,
+    "Use intercom to contact your parent, resolving its Pi session from the Herdr terminal address before sending.",
+   ] : ["You are an agent: an independent peer with no owner. Follow the task's coordination instructions."]),
    ...Object.entries(labels).map(([key, value]) => `${key}: ${value}`),
    "", "Task:", input.prompt ?? "Remain available for follow-up.", "",
   ].join("\n");

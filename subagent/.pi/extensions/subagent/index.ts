@@ -23,14 +23,6 @@ import { waitForStartupAck } from "../../../startup-ack.ts";
 import { normalizeCwd } from "../../../paths.ts";
 
 const SUBAGENT_CHILD_ENV = "SUBAGENT_CHILD";
-const KEEP_PROMPT_HEADER = [
-	"You are a Subagent keep-mode worker for Herdr App.",
-	"",
-	"This session must remain visible and reviewable in Herdr App.",
-	"Use pi-intercom for coordination and follow-up.",
-	"Do not explain how intercom works to the caller.",
-	"If the initial task finishes, remain available for later questions.",
-].join("\n");
 
 const SUBAGENT_AGENT_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -123,22 +115,16 @@ function buildKeepPromptBody(input: {
 }): string {
 	const labelLines = Object.entries(input.labels ?? {}).map(([key, value]) => `${key}: ${value}`);
 	return [
-		KEEP_PROMPT_HEADER,
-		"",
 		`Name: ${input.name}`,
 		...(input.parentId ? [`Parent session: ${input.parentId}`] : ["Relationship: peer (no owner)"]),
 		`Working directory: ${input.cwd}`,
 		...(labelLines.length > 0 ? ["", "Labels:", ...labelLines] : []),
 		"",
-		"Intercom contract:",
-		"- The `intercom` tool is available in this session.",
-		"- Use `subagent_agent` with `self=true` first if you need to identify your own session before acting on it.",
-		"- Use pi-intercom to coordinate with related sessions.",
 		...(input.parentId ? [
-			`- Report to your parent (${input.parentId}) over intercom. Use intercom list to find the Pi session at that Herdr terminal before sending.`,
-		] : ["- You are an independent peer, not an owned child. Follow the task's coordination instructions."]),
-		"- Ask through intercom when clarification is needed.",
-		"- Remain alive and idle for follow-up instead of exiting.",
+			"You are a subagent: an owned child.",
+			`Report results to your parent at Herdr terminal ${input.parentId}; ask your parent when a decision or clarification is needed.`,
+			"Use intercom to contact your parent, resolving its Pi session from the Herdr terminal address before sending.",
+		] : ["You are an agent: an independent peer with no owner. Follow the task's coordination instructions."]),
 		"",
 		"Task:",
 		input.prompt.trim() || "Remain available for intercom follow-up.",

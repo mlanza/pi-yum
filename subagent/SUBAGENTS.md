@@ -20,7 +20,7 @@ The system should support two launch modes, plus an explicit presentation toggle
 
 ### 2. Long-lived mode
 - Launch with a `--keep` option
-- The subagent receives extra prompt instructions for using `pi-intercom`
+- The subagent receives ownership instructions; pi-intercom supplies its own usage guidance. Owned children receive their parent's Herdr terminal address, a reporting/clarification duty, and a reminder to resolve that address to a Pi session before contacting it. Peers follow the task's coordination instructions.
 - The subagent stays around after completion
 - A human can inspect the finished work later in **Herdr App**
 - Best for reviewable, observable, human-in-the-loop work
@@ -297,7 +297,7 @@ That way the subagent knows:
 - No long-lived review surface is required
 
 ### With `--keep`
-- Spawn the subagent with intercom-aware prompt instructions
+- Spawn the subagent with ownership instructions, without duplicating pi-intercom's tool/skill guidance or explaining process lifetime
 - Keep the session available after work completes
 - Preserve the transcript for later inspection in Herdr App
 - Allow the parent or a human to continue the conversation if needed
