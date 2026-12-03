@@ -22,6 +22,7 @@ import { withInit } from "../../../init.ts";
 import { resolveHarness, validateShellOptions } from "../../../harness.ts";
 import { waitForStartupAck } from "../../../startup-ack.ts";
 import { normalizeCwd } from "../../../paths.ts";
+import { subagentEnvRows } from "../../../env.ts";
 
 const SUBAGENT_CHILD_ENV = "SUBAGENT_CHILD";
 
@@ -840,6 +841,21 @@ export default function (pi: ExtensionAPI) {
 				},
 			};
 			});
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_env",
+		label: "Subagent Env",
+		description: "Show the subagent environment knobs and whether they are set, without revealing values.",
+		promptSnippet: "Show which subagent environment vars are set and their defaults.",
+		parameters: Type.Object({}),
+		async execute(_toolCallId, _params, _signal, _onUpdate) {
+			const rows = subagentEnvRows();
+			return {
+				content: [{ type: "text", text: rows.map((row) => `${row.set === "yes" ? "✅" : "❌"} ${row.name} — ${row.description} (default: ${row.defaultValue})`).join("\n") }],
+				details: rows,
+			};
 		},
 	});
 

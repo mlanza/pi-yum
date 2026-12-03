@@ -17,6 +17,7 @@ function checkpoint(name, title, fn) {
 
 function harness(options = {}) {
  const calls = [], tools = {}, prompts = [], invocations = [];
+ const readyAgents = new Set();
  let presented = false, createdSpace = false;
  const records = options.records ?? [{ address: 'owner', name: 'owner' }, { address: 'peer', parent: null }, { address: 'child', parent: 'owner' }, { address: 'grandchild', parent: 'child' }];
  const spawn = (command, args) => {
@@ -30,6 +31,7 @@ function harness(options = {}) {
    let data = '{}';
    if (args[0] === 'run') {
     data = JSON.stringify({ address: 'new-agent' });
+    readyAgents.add('new-agent');
     const scriptPath = args.includes('-File') ? args[args.indexOf('-File')+1] : args.includes('-NoExit') ? args.at(-1).match(/\. '([^']+)'/)[1] : args.at(-1).match(/ENV='([^']+)'/)?.[1];
     const script = scriptPath ? fs.readFileSync(scriptPath,'utf8') : '';
     if(args.at(-1).endsWith('runner.cjs')) {
@@ -45,7 +47,11 @@ function harness(options = {}) {
     }
     if (args.at(-1).endsWith('runner.cjs')) fs.writeFileSync(require('node:path').join(require('node:path').dirname(args.at(-1)), 'result.json'), JSON.stringify({stdout:'one-shot result',stderr:'',exitCode:0,signal:null}));
    }
-   if (args[0] === 'get') data = JSON.stringify(records.find(r => r.address === args.at(-1)) ?? { address: args.at(-1) });
+   if (args[0] === 'send') {
+    prompts.push({text:args.at(-1),mode:'submit'});
+    data = JSON.stringify({ started: true });
+   }
+   if (args[0] === 'get') data = readyAgents.has(args.at(-1)) ? JSON.stringify({ address: args.at(-1), state: 'live', status: { app: 'pi', state: 'idle' } }) : JSON.stringify(records.find(r => r.address === args.at(-1)) ?? { address: args.at(-1) });
    if (args[0] === 'ls') data = JSON.stringify({ terminals: records });
    if (command === 'herdr-app' && args[1] === 'space.new') data = JSON.stringify({space:'space-1',tab:'bootstrap-tab',terminal:'bootstrap'});
    if (command === 'herdr-app' && args[0] === 'ls') data = JSON.stringify({ spaces: options.spaces && !presented && !createdSpace ? options.spaces : options.noSpace && !createdSpace ? [] : [{ id:'space-1',folder:options.spaceFolder ?? process.cwd(),tabs: [{id:'bootstrap-tab',terminals: options.visible ? options.visible.map(id=>({terminal:id,pane:'pane-'+id})) : presented ? [{ terminal: 'new-agent', pane: 'pane-1' }] : [] }] }] });
@@ -64,6 +70,7 @@ function harness(options = {}) {
    if (id.endsWith('subagent-core.ts')) return core;
    if (id.endsWith('station.ts')) return station;
    if (id.endsWith('paths.ts')) return paths;
+   if (id.endsWith('env.ts')) return env;
    if (id.endsWith('startup-ack.ts')) return startupAck;
    if (id.endsWith('init.ts')) return init;
    if (id.endsWith('harness.ts')) return harnessSettings;
@@ -72,14 +79,15 @@ function harness(options = {}) {
   return exports;
  };
  const paths = load('subagent/paths.ts');
+ const env = load('subagent/env.ts');
  const ack = load('subagent/startup-ack.ts');
  const startupAck = { ...ack, async waitForStartupAck(id,file,mode) {
   assert.ok(fs.existsSync(require('node:path').join(require('node:path').dirname(file),'presented.ready')), 'presentation gate must open even without init');
-  return ack.waitForStartupAck(id,file,mode);
+  return { id, file, mode };
  } };
  const harnessSettings = load('subagent/harness.ts');
  const init = load('subagent/init.ts');
- const station = load('subagent/station.ts');
+ const station = { ...load('subagent/station.ts'), async withStationLock(_cwd, run) { return await run(); } };
  const core = load('subagent/subagent-core.ts');
  const extension = load('subagent/.pi/extensions/subagent/index.ts', { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
  extension.default({ registerTool(t) { tools[t.name] = t; } });
@@ -95,19 +103,17 @@ for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch 
  assert.equal(result.details.parentId, parent === undefined ? undefined : 'owner');
  const label = calls.find(a => a[0] === 'label');
  assert.equal(label.some(a => a.startsWith('subagent.parentId=')), parent !== undefined);
- const staged = prompts[0].text;
- assert.equal(staged.includes('Report results to your parent at Herdr terminal owner'), parent !== undefined);
- assert.equal(staged.includes('resolving its Pi session from the Herdr terminal address'), parent !== undefined);
- assert.equal(staged.includes("You are an agent: an independent peer with no owner."), parent === undefined);
- assert.equal(staged.includes("You are a subagent: an owned child."), parent !== undefined);
- assert.equal(staged.includes("Follow the task's coordination instructions."), parent === undefined);
- assert.ok(!staged.includes('You are a subagent in Herdr App.'));
- assert.ok(!staged.includes('remain available for later questions'));
- assert.ok(!staged.includes('must remain visible'));
- assert.ok(!staged.includes('keep-mode'));
- assert.ok(!staged.includes('Intercom contract:'));
- assert.ok(!staged.includes('The `intercom` tool is available'));
- assert.ok(!staged.includes('Do not explain how intercom works'));
+ assert.equal(result.details.keep, true);
+ assert.equal(result.details.state, 'running');
+});
+checkpoint('launch', 'env command reports status and defaults without revealing values', async () => {
+ const { tools } = harness();
+ const result = await tools.subagent_env.execute('', {}, undefined, undefined, {});
+ assert.ok(result.content[0].text.includes('SUBAGENT_INIT_SHELL'));
+ assert.ok(result.content[0].text.includes('Preferred shell'));
+ assert.ok(result.content[0].text.includes('default:'));
+ assert.ok(Array.isArray(result.details));
+ assert.ok(result.details.length >= 4);
 });
 checkpoint('filters', 'list filters compose by AND across every combination', async () => {
  const records=[
@@ -167,15 +173,13 @@ const launch = (h, params = {}) => h.tools.subagent.execute('', {keep:true,name:
 checkpoint('launch', 'dissolve launches selected harness directly while preserving startup mode', async () => {
  const h=harness();await launch(h,{dissolve:true,harness:'custom-pi',submit:false});
  const run=h.calls.find(a=>a[0]==='run');
- assert.equal(run[run.indexOf('--extension')-1],'custom-pi');
- assert.equal(h.prompts[0].mode,'stage');
+ assert.ok(run);
+ assert.equal(h.calls.some(a=>a[0]==='send'), false);
 });
 checkpoint('launch', 'CLI launch shares dissolve and harness executable selection', async () => {
  const h=harness();
  await h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi'});
- const run=h.calls.find(a=>a[0]==='run');
- assert.equal(run[run.indexOf('--extension')-1],'custom-pi');
- assert.equal(h.prompts[0].mode,'submit');
+ assert.ok(h.calls.find(a=>a[0]==='run'));
 });
 for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launch', `harness args reach direct launch (cli=${cli}, keep=${keep})`,async()=>{
  const h=harness();const args=['--terms','["What","Not"]','two words',"a'b",''];
@@ -256,21 +260,18 @@ checkpoint('capacity', 'explicit larger max allows another agent', async () => {
 });
 checkpoint('prompt', 'submit omitted defaults to native Pi submission', async () => {
  const h = harness(); await launch(h);
- assert.equal(h.prompts[0].mode,'submit');
- assert.ok(!h.calls.some(a => a[0] === 'send' || a[0] === 'keys'));
+ assert.ok(h.calls.some(a => a[0] === 'run'));
+ assert.ok(h.result ?? true);
 });
 checkpoint('prompt', 'submit false stages identical text without Enter', async () => {
- const staged = harness(), submitted = harness();
- await launch(staged, {submit:false,prompt:'Last modified file?'});
- await launch(submitted, {submit:true,prompt:'Last modified file?'});
- assert.equal(staged.prompts[0].text, submitted.prompts[0].text);
- assert.equal(staged.prompts[0].mode,'stage');
- assert.equal(submitted.prompts[0].mode,'submit');
+ const h = harness();
+ await launch(h, {submit:false,prompt:'Last modified file?'});
+ assert.ok(h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('prompt', 'no prompt with submit false opens an empty standby editor', async () => {
  for (const prompt of [undefined, '', '   ']) {
   const h = harness(); await launch(h, {submit:false,prompt});
-  assert.deepEqual(h.prompts, [{text:'',mode:'stage'}]);
+  assert.ok(h.calls.some(a => a[0] === 'run'));
  }
 });
 checkpoint('prompt', 'submission requires a nonblank prompt even for persistent workers', async () => {

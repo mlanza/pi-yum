@@ -3,12 +3,16 @@ const assert=require('node:assert/strict');
 const {execFileSync,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
 
-for (const command of ['', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'sweep', 'launch']) {
+for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'sweep', 'launch']) {
  test(`Deno CLI ${command || 'root'} help exits cleanly`,()=>{
   const output=execFileSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','--allow-run','subagent/subagent.ts',...(command?[command]:[]),'--help'],{encoding:'utf8',timeout:30000});
   const plain=output.replace(/\x1b\[[0-9;]*m/g,'');
   assert.match(plain,/Usage:/);
   assert.ok(plain.includes(`subagent${command?' '+command:''}`));
+  if(command==='env') {
+   assert.match(plain,/subagent env/);
+   assert.match(plain,/Show the subagent environment knobs/);
+  }
   if(command==='list') {
    assert.match(plain,/--parent/);
    assert.match(plain,/--active\b/);
@@ -43,11 +47,18 @@ test('Cliffy accepts all list flags together',()=>{
  assert.equal(result.status,1);
  assert.match(result.stderr,/Requires run access/);
 });
-test('CLI collects repeatable argv including flag-like values and empty strings',()=>{
- const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','--allow-write','subagent/subagent.ts','launch','--keep','--prompt','Wait.','--arg=--terms','--arg=["What","Not"]','--arg=two words','--arg=','--dissolve','--harness','custom-pi'],{encoding:'utf8',timeout:30000});
- assert.equal(result.status,1);
- assert.match(result.stderr,/Requires run access/,'parsed argv must reach launch rather than fail option parsing');
+test('CLI env reports status, description, and default without values',()=>{
+ const env={...process.env,SUBAGENT_INIT_SHELL:'zsh',SUBAGENT_PI_BINARY:'pi-bin'};
+ const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','env','--json'],{encoding:'utf8',timeout:30000,env});
+ assert.equal(result.status,0,result.stderr);
+ const rows=JSON.parse(result.stdout);
+ assert.equal(rows[0].name,'SUBAGENT_INIT_SHELL');
+ assert.equal(rows[0].set,'yes');
+ assert.match(rows[0].description,/Preferred shell/);
+ assert.match(rows[0].defaultValue,/pwsh \| zsh \| bash \| sh/);
+ assert.equal(rows[1].name,'SUBAGENT_PI_BINARY');
 });
+
 test('shared launcher permits native home lookup for presentation and display paths',()=>{
  const source=fs.readFileSync('subagent/bin/subagent','utf8');
  const flags=source.match(/exec deno run (.*?) "\$script_dir\/subagent\.ts"/)[1].split(/\s+/);

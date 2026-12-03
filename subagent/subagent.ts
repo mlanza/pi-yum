@@ -3,6 +3,7 @@
 import { Command, EnumType } from "jsr:@cliffy/command@1.2.1";
 import { Table } from "jsr:@cliffy/table@1.0.0";
 import { agentSubagent, sweepSubagents, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
+import { subagentEnvRows } from "./env.ts";
 
 import { launchSubagent, type LaunchOptions } from "./launch.ts";
 
@@ -22,6 +23,16 @@ function wantsJson(opts: JsonOptions | void) {
 
 function printJson(value: unknown) {
  console.log(JSON.stringify(value, null, 2));
+}
+
+async function envCommand(opts: JsonOptions | void) {
+ const rows = subagentEnvRows();
+ if (wantsJson(opts)) return printJson(rows);
+ new Table()
+  .header(["STATUS", "VAR", "DESCRIPTION", "DEFAULT"])
+  .body(rows.map(row => [row.set === "yes" ? "✅" : "❌", row.name, row.description, row.defaultValue]))
+  .padding(2)
+  .render();
 }
 
 async function sessionContext() {
@@ -160,6 +171,11 @@ command.command("launch", new Command()
  .example("Stage a prompt", "subagent launch --keep --submit false --prompt 'Wait for approval'")
  .example("Empty standby agent", "subagent launch --keep --submit false")
  .action(launchCommand));
+
+command.command("env", new Command()
+ .description("Show the subagent environment knobs and whether they are set, without revealing values.")
+ .example("Check env knobs", "subagent env")
+ .action(envCommand));
 
 command.command("list", new Command()
  .description("List subagents. Filters combine with AND; statuses and shortcuts combine with OR.")

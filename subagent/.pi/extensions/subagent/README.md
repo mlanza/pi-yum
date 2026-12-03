@@ -32,6 +32,7 @@ Pi extension for **Herdr App** subagent orchestration.
 ## Tools
 
 - `subagent` — launch a one-shot or keep-mode subagent
+- `subagent_env` — show the key environment knobs, a yes/no status, a short note, and the default without exposing values
 - `subagent_agent` — inspect the current session before lifecycle actions
 - `subagent_list` — list subagents, optionally narrowing to children
 - `subagent_session` — inspect the latest matching subagent session record and transcript by id/session/terminal id; the transcript must be derived from Pi session JSON/JSONL, not terminal screen text or `hc read`
