@@ -198,6 +198,21 @@ test('submit false stages identical text without Enter', async () => {
  assert.equal(staged.prompts[0].mode,'stage');
  assert.equal(submitted.prompts[0].mode,'submit');
 });
+test('no prompt with submit false opens an empty standby editor', async () => {
+ for (const prompt of [undefined, '', '   ']) {
+  const h = harness(); await launch(h, {submit:false,prompt});
+  assert.deepEqual(h.prompts, [{text:'',mode:'stage'}]);
+ }
+});
+test('submission requires a nonblank prompt even for persistent workers', async () => {
+ for (const submit of [undefined, true]) {
+  for (const prompt of [undefined, '', '   ']) {
+   const h = harness();
+   await assert.rejects(launch(h, {submit,prompt}), /requires a prompt when submitting/);
+   assert.equal(h.calls.length, 0);
+  }
+ }
+});
 test('submit false requires a persistent worker', async () => {
  const h = harness(); await assert.rejects(launch(h,{keep:false,submit:false}), /requires keep=true/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));

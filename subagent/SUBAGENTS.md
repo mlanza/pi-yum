@@ -58,12 +58,12 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - Keep workspace tabs homogeneous: workers for the same workspace belong together, not in another workspace merely because its folder setting happens to match. The workspace name is the target cwd's final folder name. Prefer a local space matching both name and folder, then its name, then an unnamed space matching its folder; otherwise create a named space with `focus: false`. A differently named space is never selected solely by folder. Name-only matching accommodates stale space folder settings; identical folder basenames in different projects remain ambiguous. Do not focus worker panes or select their tabs/spaces; leave the person's current work in the forefront. Confirm the worker pane before reporting success.
 - `prompt?: string`
   - Initial task prompt.
-  - Required when `keep` is `false`.
-  - Optional when `keep` is `true`.
+  - Required when `submit` is `true` (the default).
+  - Optional when `submit` is `false`; an omitted or blank prompt leaves the editor empty with no generated instructions.
 - `submit?: boolean`
   - Defaults to `true`: submit the instructions through Pi's native message API to begin the task.
   - `false` stages the instructions through Pi's editor API without submitting; requires `keep: true`.
-  - This controls submission, not whether the prompt asks for substantive work or standby.
+  - For an empty standby agent, use `keep: true, submit: false` and omit `prompt`.
 - `keep?: boolean`
   - Default: `false`.
   - `false` = self-closing one-shot form.

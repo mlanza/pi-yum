@@ -32,7 +32,7 @@ async function hc(args: string[], cwd: string) {
 
 export async function launchSubagent(input: LaunchOptions) {
  if (input.submit === false && !input.keep) throw new Error("submit=false requires keep=true.");
- if (!input.prompt?.trim() && !input.keep) throw new Error("launch requires a prompt when keep is false.");
+ if (input.submit !== false && !input.prompt?.trim()) throw new Error("launch requires a prompt when submitting.");
  if (input.parent !== undefined && !input.parent.trim()) throw new Error("parent must be self or a terminal reference; omit it for a peer.");
  if (input.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
  const cwd = normalizeCwd(input.cwd ?? process.cwd());
@@ -51,7 +51,7 @@ export async function launchSubagent(input: LaunchOptions) {
   const promptFile = path.join(folder, "prompt.md");
   const gateFile = path.join(folder, "presented.ready");
   const initOptions = { noProfile: input.noProfile, gateFile };
-  const prompt = [
+  const prompt = !input.prompt?.trim() ? "" : [
    input.keep ? "You are a keep-mode subagent in Herdr App. Remain available after the task. Use pi-intercom for coordination." : "# Subagent task",
    `Name: ${name}`, `Working directory: ${cwd}`,
    parentId ? `Parent terminal: ${parentId}` : "Relationship: independent peer (no owner)",

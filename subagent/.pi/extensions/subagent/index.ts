@@ -344,7 +344,7 @@ async function spawnInteractiveKeepSubagent(input: {
 		"--subagent-prompt-mode", input.submit === false ? "stage" : "submit",
 	] as const;
 
-	const promptBody = buildKeepPromptBody({
+	const promptBody = !input.prompt.trim() ? "" : buildKeepPromptBody({
 		name: input.name,
 		cwd,
 		prompt: input.prompt,
@@ -710,7 +710,7 @@ export default function (pi: ExtensionAPI) {
 			parent: Type.Optional(Type.String({ description: "Owner: self or a Herdr terminal address/name (not a Pi session ID). Omit for an unowned peer." })),
 			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
-			prompt: Type.Optional(Type.String({ description: "Initial task prompt." })),
+			prompt: Type.Optional(Type.String({ description: "Initial task prompt. Required when submit is true (the default); omit with submit=false for an empty standby agent." })),
 			init: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops launch; environment and cwd changes carry into Pi." })),
 			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires keep=true." })),
 			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for init commands; profiles load by default on Windows." })),
@@ -723,8 +723,8 @@ export default function (pi: ExtensionAPI) {
 			if (params.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
 
 			if (params.submit === false && !params.keep) throw new Error("submit=false requires keep=true so the staged prompt remains available.");
-			if (!params.prompt?.trim() && !params.keep) {
-				throw new Error("subagent requires a prompt when keep is false.");
+			if (params.submit !== false && !params.prompt?.trim()) {
+				throw new Error("subagent requires a prompt when submitting.");
 			}
 
 			const cwd = normalizeCwd(params.cwd ?? ".", ctx.cwd);
