@@ -13,7 +13,7 @@ import { waitForStartupAck } from "./startup-ack.ts";
 export type LaunchOptions = {
  max?: number; parent?: string; name?: string; cwd?: string; prompt?: string;
  submit?: boolean; keep?: boolean; background?: boolean; labels?: Record<string, string>;
- piBinary?: string; harness?: string; dissolve?: boolean; currentTerminalId?: string; init?: string[]; noProfile?: boolean;
+ piBinary?: string; harness?: string; args?: string[]; dissolve?: boolean; currentTerminalId?: string; init?: string[]; noProfile?: boolean;
 };
 
 async function hc(args: string[], cwd: string) {
@@ -71,12 +71,12 @@ export async function launchSubagent(input: LaunchOptions) {
    let argv: string[];
    const resultFile = path.join(folder, "result.json");
    if (input.keep) {
-    const invocation = await withInit({ command: pi, args: ["--extension", fileURLToPath(new URL("./startup-prompt.ts", import.meta.url)), "--subagent-prompt-file", promptFile, "--subagent-prompt-mode", input.submit === false ? "stage" : "submit"] }, input.init, folder, initOptions);
+    const invocation = await withInit({ command: pi, args: [...(input.args ?? []), "--extension", fileURLToPath(new URL("./startup-prompt.ts", import.meta.url)), "--subagent-prompt-file", promptFile, "--subagent-prompt-mode", input.submit === false ? "stage" : "submit"] }, input.init, folder, initOptions);
     argv = [invocation.command, ...invocation.args];
    } else {
     const runner = path.join(folder, "runner.cjs");
     // Node runs the wrapper even when this launcher is hosted by Deno.
-    const invocation = await withInit({ command: pi, args: ["-p", "--name", name, `@${promptFile}`] }, input.init, folder, initOptions);
+    const invocation = await withInit({ command: pi, args: [...(input.args ?? []), "-p", "--name", name, `@${promptFile}`] }, input.init, folder, initOptions);
     await writeFile(runner, `const {spawn}=require('node:child_process');const fs=require('node:fs');
 const child=spawn(${JSON.stringify(invocation.command)},${JSON.stringify(invocation.args)},{env:{...process.env,SUBAGENT_CHILD:'1'},stdio:['ignore','pipe','pipe']});
 let stdout='',stderr='';child.stdout.on('data',c=>{stdout+=c;process.stdout.write(c)});child.stderr.on('data',c=>{stderr+=c;process.stderr.write(c)});

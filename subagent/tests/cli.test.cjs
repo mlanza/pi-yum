@@ -43,6 +43,11 @@ test('Cliffy accepts all list flags together',()=>{
  assert.equal(result.status,1);
  assert.match(result.stderr,/Requires run access/);
 });
+test('CLI collects repeatable argv including flag-like values and empty strings',()=>{
+ const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','--allow-write','subagent/subagent.ts','launch','--keep','--prompt','Wait.','--arg=--terms','--arg=["What","Not"]','--arg=two words','--arg=','--dissolve','--harness','custom-pi'],{encoding:'utf8',timeout:30000});
+ assert.equal(result.status,1);
+ assert.match(result.stderr,/Requires run access/,'parsed argv must reach launch rather than fail option parsing');
+});
 test('shared launcher permits native home lookup for presentation and display paths',()=>{
  const source=fs.readFileSync('subagent/bin/subagent','utf8');
  const flags=source.match(/exec deno run (.*?) "\$script_dir\/subagent\.ts"/)[1].split(/\s+/);

@@ -74,6 +74,10 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - `true`: invoke the harness directly, with no shell left after it exits. Cannot be combined with `init`; validation fails before launch.
   - Direct invocation opts out of shell-side startup gating; Herdr presentation and Pi startup acknowledgment still occur.
   - CLI: `--dissolve`.
+- `args?: string[]`
+  - Extra harness argv elements, in order. Not shell init; each string remains one argument through shell and direct launches, keep and print modes. Empty strings are allowed; omitted/empty arrays add nothing.
+  - Example: `args: ['--terms', '["What","Not"]']`.
+  - CLI: repeat `--arg <value>`. Use `--arg=--terms` for flag-like values. PowerShell example: `subagent launch --keep --prompt 'Wait.' --harness nt --arg=--terms --arg='["What","Not"]'` (the harness must remain Pi-compatible).
 - `harness?: string`
   - Pi-compatible executable name or path, shared by the extension and CLI (`--harness <executable>`).
   - Defaults to `SUBAGENT_PI_BINARY` when set, otherwise `pi`. An explicit value wins; blank values are rejected.

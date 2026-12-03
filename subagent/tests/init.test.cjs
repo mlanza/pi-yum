@@ -18,6 +18,25 @@ test('dissolve directly invokes Pi and rejects init',async()=>{
  assert.equal(await withInit(invocation,[],os.tmpdir(),{dissolve:true}),invocation);
  await assert.rejects(withInit(invocation,['echo setup'],os.tmpdir(),{dissolve:true}),/cannot be combined with init/);
 });
+for(const keep of [false,true]) for(const dissolve of [false,true]) test(`argv boundaries survive shell/direct launch (keep=${keep}, dissolve=${dissolve})`,{timeout:15000},async()=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-argv-'));
+ const resultFile=path.join(folder,'argv.json');
+ const args=['--terms','["What","Not"]','with spaces',"single ' and double \" quotes",'', '$literal; not shell'];
+ let child;
+ try {
+  const probe='require("node:fs").writeFileSync(process.argv[1],JSON.stringify(process.argv.slice(2)))';
+  const invocation=await withInit({command:process.execPath,args:['-e',probe,'--',resultFile,...args]},[],folder,{noProfile:true,keep,dissolve});
+  child=require('node:child_process').spawn(invocation.command,invocation.args);
+  child.stdout.resume();child.stderr.resume();
+  const done=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
+  const deadline=Date.now()+10000;
+  while(!fs.existsSync(resultFile)){assert.ok(Date.now()<deadline,'stub did not receive argv');await new Promise(r=>setTimeout(r,30));}
+  assert.deepEqual(JSON.parse(fs.readFileSync(resultFile,'utf8')),args);
+  if(keep&&!dissolve)child.stdin.end('exit 0\n');
+  assert.equal(await done,0);
+ }finally{if(child?.exitCode===null)child.kill();fs.rmSync(folder,{recursive:true,force:true});}
+});
+
 test('harness defaults, overrides, legacy environment, and blank validation',()=>{
  const prior=process.env.SUBAGENT_PI_BINARY;
  try {

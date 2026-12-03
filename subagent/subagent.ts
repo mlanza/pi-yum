@@ -99,7 +99,7 @@ async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels"> &
   if (split < 1) throw new Error("--label requires key=value.");
   labels[label.slice(0, split)] = label.slice(split + 1);
  }
- const result = await launchSubagent({ ...opts, labels, noProfile: opts.profile === false });
+ const result = await launchSubagent({ ...opts, args: opts.arg, labels, noProfile: opts.profile === false });
  if (wantsJson(opts)) printJson(result);
  else printTable(result);
  if (result.state === "failed") Deno.exitCode = 1;
@@ -147,6 +147,7 @@ command.command("launch", new Command()
  .option("--prompt <text:string>", "Initial task; required when --submit is true (the default). Omit with --keep --submit false for standby.")
  .option("--init <command:string>", "Run after tab presentation, before Pi in the same shell; repeat for ordered commands. PowerShell on Windows, sh elsewhere. Failure stops launch; environment/cwd changes carry into Pi.", { collect: true })
  .option("--dissolve", "Invoke the harness directly, without a lasting shell (default false); cannot be combined with --init.")
+ .option("--arg <value:string>", "Extra harness argv element; repeat in order. Use --arg=--flag for flag-like values; not shell init.", { collect: true })
  .option("--harness <executable:string>", "Pi-compatible executable name/path; defaults to SUBAGENT_PI_BINARY or pi.")
  .option("--no-profile", "Skip PowerShell profiles for init commands; profiles load by default on Windows.")
  .option("--submit <value:boolean>", "Submit the startup prompt; false stages it and requires --keep.", { default: true })

@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 const ts = require('../../node_modules/typescript');
 
 function harness(options = {}) {
- const calls = [], tools = {}, prompts = [];
+ const calls = [], tools = {}, prompts = [], invocations = [];
  let presented = false, createdSpace = false;
  const records = options.records ?? [{ address: 'owner', name: 'owner' }, { address: 'peer', parent: null }, { address: 'child', parent: 'owner' }, { address: 'grandchild', parent: 'child' }];
  const spawn = (command, args) => {
@@ -22,6 +22,11 @@ function harness(options = {}) {
     data = JSON.stringify({ address: 'new-agent' });
     const scriptPath = args.includes('-File') ? args[args.indexOf('-File')+1] : args.includes('-NoExit') ? args.at(-1).match(/\. '([^']+)'/)[1] : args.at(-1).match(/ENV='([^']+)'/)?.[1];
     const script = scriptPath ? fs.readFileSync(scriptPath,'utf8') : '';
+    if(args.at(-1).endsWith('runner.cjs')) {
+     const runner=fs.readFileSync(args.at(-1),'utf8');
+     const match=runner.match(/const child=spawn\(("(?:[^"\\]|\\.)*"),(\[[\s\S]*?\]),\s*\{env:/);
+     if(match)invocations.push({command:JSON.parse(match[1]),args:JSON.parse(match[2])});
+    } else invocations.push({args,script});
     if (script.includes('--subagent-prompt-file') || args.includes('--subagent-prompt-file')) {
      const file = script ? script.match(/'--subagent-prompt-file' '([^']+)'/)[1] : args[args.indexOf('--subagent-prompt-file')+1];
      const mode = script ? script.match(/'--subagent-prompt-mode' '([^']+)'/)[1] : args[args.indexOf('--subagent-prompt-mode')+1];
@@ -69,7 +74,7 @@ function harness(options = {}) {
  const extension = load('subagent/.pi/extensions/subagent/index.ts', { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
  extension.default({ registerTool(t) { tools[t.name] = t; } });
  const cli = load('subagent/launch.ts', core);
- return { calls, tools, core, station, prompts, cli };
+ return { calls, tools, core, station, prompts, cli, invocations };
 }
 for (const parent of [undefined, 'self', 'owner']) test(`launch ownership: ${parent ?? 'peer'}`, async () => {
  const { calls, tools, prompts } = harness();
@@ -161,6 +166,14 @@ test('CLI launch shares dissolve and harness executable selection', async () => 
  const run=h.calls.find(a=>a[0]==='run');
  assert.equal(run[run.indexOf('--extension')-1],'custom-pi');
  assert.equal(h.prompts[0].mode,'submit');
+});
+for(const cli of [false,true]) for(const keep of [false,true]) test(`harness args reach direct launch (cli=${cli}, keep=${keep})`,async()=>{
+ const h=harness();const args=['--terms','["What","Not"]','two words',"a'b",''];
+ const params={keep,name:'argv-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',args};
+ if(cli)await h.cli.launchSubagent(params);else await launch(h,params);
+ const invocation=h.invocations[0];
+ const argv=keep?invocation.args.slice(invocation.args.indexOf('custom-pi')+1):invocation.args;
+ assert.deepEqual(Array.from(argv.slice(0,args.length)),args);
 });
 test('invalid CLI shell/harness options fail before launch', async () => {
  for(const params of [{dissolve:true,init:['echo setup']},{harness:' '}]) {
