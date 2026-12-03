@@ -1,0 +1,315 @@
+# SUBAGENTS.md
+
+## Purpose
+Define the subagent orchestration model for Pi **through the Herdr App**.
+
+This is **not** a Pi TUI design.
+It is a design note for a Pi extension that makes subagents **observable**, **communicative**, and **reviewable in Herdr App**.  This is different from `herdr` the CLI/TUI. Don't confuse the two.
+
+## Core idea
+
+Subagents should not disappear the moment they finish.
+
+The system should support two launch modes, plus an explicit presentation toggle:
+
+### 1. One-shot mode
+- Launch with `-p`
+- The subagent completes its work and exits
+- No intercom coordination is required
+- Best for disposable, print-and-done tasks
+
+### 2. Long-lived mode
+- Launch with a `--keep` option
+- The subagent receives extra prompt instructions for using `pi-intercom`
+- The subagent stays around after completion
+- A human can inspect the finished work later in **Herdr App**
+- Best for reviewable, observable, human-in-the-loop work
+
+### 3. Presentation toggle
+- `background?: boolean`
+- Default: `false`
+- `false` = present the subagent visibly in Herdr App when applicable
+- `true` = launch without Herdr-visible presentation
+- This is independent of `keep`
+
+## Subagent tools
+
+Keep the control surface simple. The extension should expose only the few tools needed for launching, inspecting, self-identifying, and removing observable subagents.
+
+### 1. `subagent`
+Creates and starts a subagent.
+
+#### Parameters
+- `name?: string`
+  - Optional stable display name.
+  - If omitted, the system may generate one.
+- `cwd?: string`
+  - Working directory for the child.
+  - Defaults to the parent’s current working directory.
+- `prompt?: string`
+  - Initial task prompt.
+  - Required when `keep` is `false`.
+  - Optional when `keep` is `true`.
+- `keep?: boolean`
+  - Default: `false`.
+  - `false` = self-closing one-shot form.
+  - `true` = long-lived/reviewable form.
+  - If `prompt` is omitted, `keep` must be `true`.
+- `background?: boolean`
+  - Optional presentation toggle.
+  - Default: `false`.
+  - When `true`, the subagent should not be displayed in Herdr App.
+- `labels?: Record<string, string>`
+  - Optional bookkeeping metadata for Herdr/App.
+
+#### Returns
+- `id: string`
+- `name: string`
+- `state: "running" | "idle" | "waiting" | "finished" | "failed"`
+- `keep: boolean`
+- `background?: boolean`
+- `visible?: boolean`
+- `parentId?: string`
+- `sessionId?: string`
+- `terminalId?: string`
+- `piSessionId?: string`
+- `piSessionFile?: string`
+- `intercomAlias?: string`
+
+### 2. `subagent_agent`
+Returns a single subagent with extra session details so a subagent can identify itself before taking lifecycle actions.
+
+#### Parameters
+- None
+
+#### Returns
+- `selfId: string`
+- `id: string`
+- `name: string`
+- `state: "running" | "idle" | "waiting" | "finished" | "failed"`
+- `keep: boolean`
+- `background?: boolean`
+- `visible?: boolean`
+- `parentId?: string`
+- `sessionId?: string`
+- `terminalId?: string`
+- `piSessionId?: string`
+- `piSessionFile?: string`
+- `cwd?: string`
+- `displayCwd?: string`
+- `labels?: Record<string, string>`
+
+### 3. `subagent_list`
+Lists subagents. Optionally narrow to the current session's children or a supplied parent.
+
+#### Parameters
+- `parentId?: string`
+  - Optional parent id to list children for.
+  - When omitted, lists everything.
+- `self?: boolean`
+  - When `true`, list children of the current session.
+- `since?: string`
+  - Optional cursor for incremental listing.
+  - Returns changes after the given cursor when supported.
+- `includeFinished?: boolean`
+  - Default: `true`.
+  - When `false`, only active children are returned.
+- `descendants?: boolean`
+  - Default: `false`.
+  - When `true`, include nested children recursively.
+
+#### Returns
+An array of subagent records with at least:
+- `id`
+- `name`
+- `state`
+- `keep`
+- `parentId?`
+- `sessionId?`
+- `terminalId?`
+- `piSessionId?`
+- `piSessionFile?`
+- `exitCode?`
+- `reason?`
+
+### 4. `subagent_session`
+Returns the latest matching session record plus transcript data.
+
+#### Session source of truth
+- The result must be based on the **Pi session JSON/JSONL** for the agent associated with the provided address.
+- Do **not** use terminal screen text, terminal history text, or any `hc read` output as the primary source.
+- The command must resolve the target agent/session first, then read and project entries from its Pi session JSON.
+- When available, `PI_SESSION_FILE` is the authoritative source for the current session.
+- For a target address, locate the corresponding Pi session file and read its JSONL entries.
+- The returned entries are derived from Pi session JSON records, not from terminal scraping.
+
+#### Session identity linkage
+- The launcher must persist a link between the terminal address and the Pi session that created it.
+- The link should be stored on the terminal/agent record at launch time, ideally as:
+  - `piSessionId`
+  - `piSessionFile`
+- `subagent_session` must resolve the target through that stored link first.
+- If the link is missing, the implementation may only fall back to the current session's `PI_SESSION_FILE` when the target is the current session itself.
+- If no Pi session link can be resolved, the command should fail clearly rather than guessing from terminal output.
+
+#### Outstanding issue
+- Current shells may not expose `PI_SESSION_FILE`, so `subagent_session` can fail even for `self=true` when the current Pi session file is unavailable.
+- The implementation still needs a robust, non-`hc` way to derive the live session file for the current terminal/session before JSON projection can work reliably.
+
+#### Parameters
+- `id: string`
+  - Subagent id, session id, or terminal id.
+- `head?: number`
+  - Number of leading entries/messages to return.
+- `tail?: number`
+  - Number of trailing entries/messages to return.
+- `since?: string`
+  - Return entries after this cursor.
+- At least one of `head`, `tail`, or `since` must be provided.
+- A window filter is mandatory; unfiltered reads are rejected.
+- `format?: "entries" | "messages" | "tree"`
+  - Default: `entries`.
+  - `entries` = append-order transcript data.
+  - `messages` = readable conversation messages.
+  - `tree` = branch/tree view if available.
+
+#### Returns
+- Latest matching session data in the requested format.
+- Unfiltered reads are rejected.
+- Includes the raw session record when available.
+- Must include a durable cursor when possible.
+- The entry list must come from JSON session records, not from terminal output.
+
+### 5. `subagent_rm`
+Explicitly removes a finished subagent artifact.
+
+#### Parameters
+- `id: string`
+  - Subagent id, session id, or terminal id.
+
+#### Preconditions
+- The subagent must already be idle, finished, interrupted, or killed.
+- Active/running subagents cannot be removed.
+
+#### Returns
+- `removed: boolean`
+- `id: string`
+
+### 6. `subagent_interrupt`
+Requests a graceful shutdown.
+
+#### Parameters
+- `id: string`
+- `reason?: string`
+  - Optional human-readable reason.
+
+#### Returns
+- `id: string`
+- `state: string`
+- `interrupted: boolean`
+
+### 7. `subagent_kill`
+Forces termination immediately.
+
+#### Parameters
+- `id: string`
+- `reason?: string`
+  - Optional human-readable reason.
+
+#### Returns
+- `id: string`
+- `state: string`
+- `killed: boolean`
+
+## What `--keep` means
+
+`--keep` is an explicit launch option for subagents.
+
+It means:
+- keep the subagent session around after it finishes
+- preserve the visible transcript and state
+- allow later human review in **Herdr App**
+- keep the communication path open via intercom where possible
+- when `background` is `true`, skip Herdr-visible presentation
+
+Removal remains explicit.
+
+Subagents should call `subagent_agent` with `self=true` before interrupt, kill, or rm so they do not act on themselves by accident.
+
+## Communication model
+
+`pi-intercom` is the **main communication channel** for long-lived subagents.
+
+The tool documentation should explain that parent and child communicate through intercom.
+The subagent launch prompt should include both:
+- the main task direction
+- the extra instructions needed to use `pi-intercom`
+
+That way the subagent knows:
+- who it should coordinate with
+- how to report progress or results
+- how to remain available after finishing
+- how to answer follow-up questions or requests from the parent
+
+## Design constraints
+
+### Must have
+- Subagents are visible in **Herdr App**, not only in the Pi TUI.
+- Finished subagents remain open by default when `--keep` is used.
+- A human can inspect the work after completion in Herdr App.
+- Intercom is the coordination path for long-lived subagents.
+- Removal is opt-in, not automatic.
+
+### Must not have
+- Subagents that vanish immediately after completion when `--keep` is set.
+- A design that only supports print-and-exit sessions.
+- TUI-only observability.
+- Hidden orchestration that leaves no inspectable artifact.
+
+## Expected behavior
+
+### Without `--keep`
+- Spawn the subagent using `-p`
+- The agent finishes and exits normally
+- No long-lived review surface is required
+
+### With `--keep`
+- Spawn the subagent with intercom-aware prompt instructions
+- Keep the session available after work completes
+- Preserve the transcript for later inspection in Herdr App
+- Allow the parent or a human to continue the conversation if needed
+- If `background` is `false`, keep it visible in Herdr App; if `true`, do not present it there
+
+## Control-surface principle
+
+Do not add more tools unless they are clearly required for the simple parent/child model.
+
+The current minimal surface is enough:
+- `subagent`
+- `subagent_agent`
+- `subagent_list`
+- `subagent_session`
+- `subagent_rm`
+- `subagent_interrupt`
+- `subagent_kill`
+
+`subagent` should report how it launched the child (command + args, plus whether it was backgrounded or visibly presented).
+
+`pi-intercom` remains the main communication channel between parent and child, so separate send/ask tools are not required in this spec.
+
+## Why this exists
+
+The goal is not merely to run agents.
+The goal is to let a human **see what the agents did** and, if needed, continue the conversation after the work is complete.
+
+That means the extension needs a control surface for:
+- launching subagents
+- keeping them around when requested
+- binding them to intercom
+- making their work reviewable after completion in Herdr App
+
+## Summary
+
+The refined requirement is:
+
+> Build a Pi extension for subagent orchestration in **Herdr App**, with two launch modes: one-shot `-p`, or long-lived `--keep` with pi-intercom, so subagents remain inspectable after they finish.

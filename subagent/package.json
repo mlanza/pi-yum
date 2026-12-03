@@ -1,0 +1,21 @@
+{
+  "name": "subagent",
+  "private": true,
+  "version": "0.1.0",
+  "bin": {
+    "subagent": "./bin/subagent",
+    "subagent-list": "./bin/subagent-list",
+    "subagent-agent": "./bin/subagent-agent",
+    "subagent-session": "./bin/subagent-session",
+    "subagent-rm": "./bin/subagent-rm",
+    "subagent-interrupt": "./bin/subagent-interrupt",
+    "subagent-kill": "./bin/subagent-kill"
+  },
+  "type": "module",
+  "dependencies": {
+    "pi-intercom": "^0.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}

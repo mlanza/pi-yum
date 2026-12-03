@@ -1,0 +1,982 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import {
+	agentSubagent as coreAgentSubagent,
+	formatDisplayPath,
+	interruptSubagent as coreInterruptSubagent,
+	killSubagent as coreKillSubagent,
+	listSubagents as coreListSubagents,
+	resolveCurrentTerminalAddress,
+	rmSubagent as coreRmSubagent,
+	sessionSubagent as coreSessionSubagent,
+} from "../../../subagent-core.ts";
+
+const SUBAGENT_CHILD_ENV = "SUBAGENT_CHILD";
+const KEEP_PROMPT_HEADER = [
+	"You are a Subagent keep-mode worker for Herdr App.",
+	"",
+	"This session must remain visible and reviewable in Herdr App.",
+	"Use pi-intercom for coordination and follow-up.",
+	"Do not explain how intercom works to the caller.",
+	"If the initial task finishes, remain available for later questions.",
+].join("\n");
+
+const SUBAGENT_AGENT_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+
+type TerminalRecord = {
+	address: string;
+	agent?: string;
+	argv?: string[];
+	cols?: number;
+	created_ms?: number;
+	cwd?: string;
+	die_with_parent?: boolean;
+	exit_code?: number | null;
+	finished_ms?: number | null;
+	identity?: string;
+	keep?: boolean;
+	labels?: Record<string, string>;
+	name?: string | null;
+	notify?: boolean;
+	parent?: string | null;
+	reason?: string | null;
+	reported?: boolean;
+	rm?: boolean;
+	rows?: number;
+	screen?: string;
+	signal?: string | null;
+	state?: string;
+	status?: { app?: string; state?: string } | null;
+	status_ms?: number | null;
+	template?: string | null;
+	title?: string;
+	turn?: number;
+};
+
+function validateAgentName(name: string): string {
+	const trimmed = name.trim();
+	if (!trimmed) throw new Error("Agent name is required.");
+	if (!SUBAGENT_AGENT_NAME_PATTERN.test(trimmed)) {
+		throw new Error("Agent name must match ^[a-z][a-z0-9_-]{0,31}$.");
+	}
+	return trimmed;
+}
+
+function slugify(value: string, fallback = "subagent"): string {
+	const slug = value
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9_-]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	return slug || fallback;
+}
+
+function makeDisplayName(prompt: string): string {
+	const words = prompt.trim().split(/\s+/).filter(Boolean).slice(0, 3).join("-");
+	const base = slugify(words || "subagent");
+	const suffix = Math.random().toString(36).slice(2, 6);
+	const name = `subagent-${base}-${suffix}`.slice(0, 32);
+	return validateAgentName(name.replace(/^-+|-+$/g, "") || "subagent");
+}
+
+function forbidSelfAction(currentId: string, targetId: string, action: string): void {
+	if (currentId === targetId) {
+		throw new Error(`Refusing to ${action} the current session (${currentId}). Use subagent_agent with self=true to inspect it first.`);
+	}
+}
+
+function getPiInvocation(args: string[]): { command: string; args: string[] } {
+	const currentScript = process.argv[1];
+	const isBunVirtualScript =
+		currentScript !== undefined &&
+		(currentScript.startsWith("/$bunfs/root/") || /^[A-Za-z]:[\\/]~BUN[\\/]root[\\/]/.test(currentScript));
+	if (currentScript && !isBunVirtualScript) {
+		return { command: process.execPath, args: [currentScript, ...args] };
+	}
+
+	const execName = path.basename(process.execPath).toLowerCase();
+	const isGenericRuntime = /^(node|bun)(\.exe)?$/.test(execName);
+	if (!isGenericRuntime) {
+		return { command: process.execPath, args };
+	}
+
+	return { command: "pi", args };
+}
+
+function buildKeepPromptBody(input: {
+	name: string;
+	cwd: string;
+	prompt: string;
+	parentId?: string;
+	labels?: Record<string, string>;
+}): string {
+	const labelLines = Object.entries(input.labels ?? {}).map(([key, value]) => `${key}: ${value}`);
+	return [
+		KEEP_PROMPT_HEADER,
+		"",
+		`Name: ${input.name}`,
+		`Parent session: ${input.parentId ?? "unknown"}`,
+		`Working directory: ${input.cwd}`,
+		...(labelLines.length > 0 ? ["", "Labels:", ...labelLines] : []),
+		"",
+		"Intercom contract:",
+		"- The `intercom` tool is available in this session.",
+		"- Use `subagent_agent` with `self=true` first if you need to identify your own session before acting on it.",
+		"- Use `pi-intercom` to coordinate with your parent and any related sessions.",
+		input.parentId
+			? `- When you have an answer, send it to the parent session with: intercom({ action: \"send\", to: \"${input.parentId}\", message: \"...\" })`
+			: "- When you have an answer, send it back to your parent with `intercom({ action: \"send\", to: <parent session>, message: \"...\" })`.",
+		"- If you need clarification, ask through intercom instead of guessing.",
+		"- After reporting back, remain alive and idle for follow-up instead of exiting.",
+		"- Do not rely on terminal output alone; the parent expects the result over intercom.",
+		"",
+		"Task:",
+		input.prompt.trim() || "Remain available for intercom follow-up.",
+		"",
+	].join("\n");
+}
+
+async function runProcess(command: string, args: string[], options?: { cwd?: string; input?: string }): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null }> {
+	return await new Promise((resolve, reject) => {
+		const child = spawn(command, args, {
+			cwd: options?.cwd,
+			env: process.env,
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+
+		let stdout = "";
+		let stderr = "";
+
+		child.stdout?.setEncoding("utf8");
+		child.stderr?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk) => {
+			stdout += chunk;
+		});
+		child.stderr?.on("data", (chunk) => {
+			stderr += chunk;
+		});
+		child.on("error", reject);
+		child.on("close", (exitCode, signal) => {
+			resolve({ stdout, stderr, exitCode, signal });
+		});
+
+		if (options?.input !== undefined) {
+			child.stdin?.write(options.input);
+		}
+		child.stdin?.end();
+	});
+}
+
+async function runHc(args: string[], options?: { cwd?: string }): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null }> {
+	return await runProcess("hc", args, { cwd: options?.cwd });
+}
+
+async function runHcJson<T>(args: string[], options?: { cwd?: string }): Promise<T> {
+	const result = await runHc(args, options);
+	const payload = result.stdout.trim();
+	if (result.exitCode !== 0) {
+		throw new Error(`hc ${args.join(" ")} failed with exit code ${result.exitCode ?? "unknown"}. ${result.stderr || payload}`.trim());
+	}
+	if (!payload) {
+		throw new Error(`hc ${args.join(" ")} returned no JSON output.`);
+	}
+	try {
+		const parsed = JSON.parse(payload) as T & { error?: { message?: string } };
+		if (parsed && typeof parsed === "object" && "error" in parsed) {
+			throw new Error((parsed as { error?: { message?: string } }).error?.message ?? `hc ${args.join(" ")} returned an error payload.`);
+		}
+		return parsed;
+	} catch (error) {
+		if (error instanceof Error && error.message.startsWith("hc ")) throw error;
+		throw new Error(`Failed to parse hc JSON for ${args.join(" ")}: ${payload}`);
+	}
+}
+
+function getCurrentCursor(record: TerminalRecord): number {
+	return record.status_ms ?? record.finished_ms ?? record.created_ms ?? record.turn ?? 0;
+}
+
+function getTerminalState(record: TerminalRecord): "running" | "idle" | "waiting" | "finished" | "failed" {
+	if (record.state === "finished") {
+		if ((record.exit_code ?? 0) !== 0 || (record.reason && record.reason !== "exited")) return "failed";
+		return "finished";
+	}
+
+	if (record.state === "live") {
+		if (record.status?.state === "working") return "running";
+		if (record.status?.state === "done") return "idle";
+		return "waiting";
+	}
+
+	if ((record.exit_code ?? 0) !== 0) return "failed";
+	return "waiting";
+}
+
+function getTerminalMode(record: TerminalRecord): "print" | "keep" {
+	return record.keep ? "keep" : "print";
+}
+
+function terminalDetails(record: TerminalRecord): {
+	id: string;
+	name: string;
+	state: "running" | "idle" | "waiting" | "finished" | "failed";
+	mode: "print" | "keep";
+	keep: boolean;
+	background?: boolean;
+	visible?: boolean;
+	parentId?: string;
+	sessionId?: string;
+	terminalId?: string;
+	exitCode?: number | null;
+	reason?: string | null;
+	cursor: string;
+	cwd?: string;
+	labels?: Record<string, string>;
+} {
+	const name = record.name ?? record.title ?? record.address;
+	const state = getTerminalState(record);
+	const mode = getTerminalMode(record);
+	const cursor = String(getCurrentCursor(record));
+	const visible = record.notify !== false;
+	const background = record.notify === false ? true : undefined;
+
+	return {
+		id: record.address,
+		name,
+		state,
+		mode,
+		keep: Boolean(record.keep),
+		background,
+		visible,
+		parentId: record.parent ?? undefined,
+		sessionId: record.address,
+		terminalId: record.address,
+		exitCode: record.exit_code ?? undefined,
+		reason: record.reason ?? undefined,
+		cursor,
+		cwd: record.cwd,
+		labels: record.labels,
+	};
+}
+
+async function listAllTerminals(): Promise<TerminalRecord[]> {
+	const payload = await runHcJson<{ hidden_finished?: number; terminals?: TerminalRecord[] }>(["ls", "--all", "--json"]);
+	if (Array.isArray(payload)) return payload as TerminalRecord[];
+	return payload.terminals ?? [];
+}
+
+async function getTerminalRecord(id: string): Promise<TerminalRecord> {
+	return await runHcJson<TerminalRecord>(["get", "--json", id]);
+}
+
+async function resolveTerminalRecord(id: string): Promise<TerminalRecord> {
+	try {
+		return await getTerminalRecord(id);
+	} catch {
+		const all = await listAllTerminals();
+		const exact = all.find((record) => record.address === id || record.name === id || record.title === id);
+		if (exact) return exact;
+
+		const prefixMatches = all.filter((record) => record.address.startsWith(id) || (record.name?.startsWith(id) ?? false));
+		if (prefixMatches.length === 1) return prefixMatches[0];
+		if (prefixMatches.length > 1) {
+			throw new Error(`Ambiguous terminal reference: ${id}`);
+		}
+		throw new Error(`Unknown terminal reference: ${id}`);
+	}
+}
+
+async function labelTerminal(address: string, labels: Record<string, string>): Promise<void> {
+	const pairs = Object.entries(labels)
+		.filter(([, value]) => value.trim().length > 0)
+		.map(([key, value]) => `${key}=${value}`);
+	if (pairs.length === 0) return;
+	const result = await runHc(["label", address, ...pairs]);
+	if (result.exitCode !== 0) {
+		throw new Error(`hc label failed for ${address}: ${result.stderr || result.stdout}`.trim());
+	}
+}
+
+async function sendTerminalMessage(command: string, address: string, text: string, wait = true): Promise<{ stdout: string; stderr: string }> {
+	return await new Promise((resolve, reject) => {
+		const args = ["send", "--json", ...(wait ? ["--wait"] : []), address, text] as const;
+		const child = spawn(command, args, { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.on("data", (chunk: Buffer | string) => {
+			stdout += chunk.toString();
+		});
+		child.stderr?.on("data", (chunk: Buffer | string) => {
+			stderr += chunk.toString();
+		});
+		child.on("error", reject);
+		child.on("close", (code) => {
+			if (code === 0) {
+				resolve({ stdout, stderr });
+				return;
+			}
+			reject(new Error(`hc send failed with exit code ${code ?? "unknown"}. ${stderr || stdout}`.trim()));
+		});
+	});
+}
+
+async function spawnInteractiveKeepSubagent(input: {
+	name: string;
+	prompt: string;
+	cwd?: string;
+	cleanup?: boolean;
+	hcBinary?: string;
+	noNotify?: boolean;
+	parentId?: string;
+	labels?: Record<string, string>;
+}): Promise<{ address: string; command: string; args: string[]; code: number; stdout: string; stderr: string }> {
+	const command = input.hcBinary?.trim() || process.env.HERDR_HC_BINARY?.trim() || "hc";
+	const cwd = input.cwd?.trim() || process.cwd();
+	const args = [
+		"run",
+		"--json",
+		"--bg",
+		"--outlive-parent",
+		"--keep",
+		...(input.noNotify ? ["--no-notify"] : []),
+		...(input.cleanup ? ["--rm"] : []),
+		"--name",
+		validateAgentName(input.name),
+		"--cwd",
+		cwd,
+		"pi",
+	] as const;
+
+	const promptBody = buildKeepPromptBody({
+		name: input.name,
+		cwd,
+		prompt: input.prompt,
+		parentId: input.parentId,
+		labels: input.labels,
+	});
+
+	return await new Promise((resolve, reject) => {
+		const child = spawn(command, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.on("data", (chunk: Buffer | string) => {
+			stdout += chunk.toString();
+		});
+		child.stderr?.on("data", (chunk: Buffer | string) => {
+			stderr += chunk.toString();
+		});
+		child.on("error", reject);
+		child.on("close", async (code) => {
+			if (code !== 0) {
+				reject(new Error(`hc spawn failed with exit code ${code ?? "unknown"}. ${stderr || stdout}`.trim()));
+				return;
+			}
+			try {
+				const parsed = JSON.parse(stdout) as { address?: string };
+				if (!parsed.address) throw new Error(`Missing terminal address in hc output: ${stdout}`);
+
+				await labelTerminal(parsed.address, {
+					"subagent.parentId": input.parentId ?? "",
+					"subagent.name": input.name,
+					"subagent.mode": "keep",
+					...(input.labels ?? {}),
+				});
+
+				const sendResult = await sendTerminalMessage(command, parsed.address, promptBody, true);
+				resolve({
+					address: parsed.address,
+					command,
+					args: [...args],
+					code: 0,
+					stdout: `${stdout}\n${sendResult.stdout}`.trim(),
+					stderr: [stderr, sendResult.stderr].filter(Boolean).join("\n"),
+				});
+			} catch (error) {
+				reject(error);
+			}
+		});
+	});
+}
+
+async function spawnVisibleHerdrAgent(input: {
+	name: string;
+	prompt: string;
+	cwd?: string;
+	cleanup?: boolean;
+	hcBinary?: string;
+	parentId?: string;
+	labels?: Record<string, string>;
+}): Promise<{ address: string; command: string; args: string[]; code: number; stdout: string; stderr: string }> {
+	return await spawnInteractiveKeepSubagent({
+		name: input.name,
+		prompt: input.prompt,
+		cwd: input.cwd,
+		cleanup: input.cleanup,
+		hcBinary: input.hcBinary,
+		noNotify: false,
+		parentId: input.parentId,
+		labels: input.labels,
+	});
+}
+
+async function runPrintSubagent(options: {
+	cwd: string;
+	name: string;
+	prompt: string;
+	labels?: Record<string, string>;
+}): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null; launch: { command: string; args: string[] } }> {
+	const tempDir = await mkdtemp(path.join(os.tmpdir(), "subagent-child-"));
+	const promptPath = path.join(tempDir, "prompt.md");
+	const labelLines = Object.entries(options.labels ?? {}).map(([key, value]) => `${key}: ${value}`);
+	const promptBody = [
+		"# Subagent task",
+		"",
+		`Name: ${options.name}`,
+		`Working directory: ${options.cwd}`,
+		...(labelLines.length > 0 ? ["", "Labels:", ...labelLines] : []),
+		"",
+		"Task:",
+		options.prompt.trim(),
+		"",
+	].join("\n");
+
+	try {
+		await writeFile(promptPath, promptBody, { encoding: "utf8", mode: 0o600 });
+		const invocation = getPiInvocation(["-p", "--name", validateAgentName(options.name), `@${promptPath}`]);
+		const childEnv = {
+			...process.env,
+			[SUBAGENT_CHILD_ENV]: "1",
+		};
+
+		const result = await new Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+			const child = spawn(invocation.command, invocation.args, {
+				cwd: options.cwd,
+				env: childEnv,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+
+			let stdout = "";
+			let stderr = "";
+
+			child.stdout.setEncoding("utf8");
+			child.stderr.setEncoding("utf8");
+			child.stdout.on("data", (chunk) => {
+				stdout += chunk;
+			});
+			child.stderr.on("data", (chunk) => {
+				stderr += chunk;
+			});
+			child.on("error", reject);
+			child.on("close", (exitCode, signal) => {
+				resolve({ stdout, stderr, exitCode, signal });
+			});
+		});
+
+		return { ...result, launch: { command: invocation.command, args: invocation.args } };
+	} finally {
+		await rm(tempDir, { recursive: true, force: true });
+	}
+}
+
+function selectTerminalRecords(records: TerminalRecord[], parentId: string, descendants = false): TerminalRecord[] {
+	const directChildren = records.filter((record) => record.parent === parentId);
+	if (!descendants) return directChildren;
+
+	const selected = new Map<string, TerminalRecord>();
+	const queue = [...directChildren];
+	while (queue.length > 0) {
+		const record = queue.shift()!;
+		if (selected.has(record.address)) continue;
+		selected.set(record.address, record);
+		for (const child of records) {
+			if (child.parent === record.address && !selected.has(child.address)) {
+				queue.push(child);
+			}
+		}
+	}
+
+	return [...selected.values()].sort((a, b) => getCurrentCursor(a) - getCurrentCursor(b));
+}
+
+function applyLineWindow(lines: string[], head?: number, tail?: number): { lines: string[]; truncated: boolean } {
+	const hasHead = typeof head === "number" && head >= 0;
+	const hasTail = typeof tail === "number" && tail >= 0;
+
+	if (!hasHead && !hasTail) {
+		return { lines, truncated: false };
+	}
+
+	if (hasHead && hasTail) {
+		const tailCount = tail ?? 0;
+		if (lines.length <= (head ?? 0) + tailCount) {
+			return { lines, truncated: false };
+		}
+		return {
+			lines: [...lines.slice(0, head), "…", ...lines.slice(-tailCount)],
+			truncated: true,
+		};
+	}
+
+	if (hasHead) {
+		return {
+			lines: lines.slice(0, head),
+			truncated: lines.length > head,
+		};
+	}
+
+	const tailCount = tail ?? 0;
+	return {
+		lines: lines.slice(-tailCount),
+		truncated: lines.length > tailCount,
+	};
+}
+
+function parseSince(value?: string): number | null {
+	if (!value) return null;
+	const parsed = Number(value);
+	return Number.isFinite(parsed) ? parsed : null;
+}
+
+function readSessionPayload(input: {
+	record: TerminalRecord;
+	read: { complete?: boolean; how?: string; text?: string };
+	format: "entries" | "messages" | "tree";
+	head?: number;
+	tail?: number;
+	since?: string;
+}) {
+	const text = input.read.text ?? "";
+	const allLines = text.length > 0 ? text.split(/\r?\n/) : [];
+	const sinceCursor = parseSince(input.since);
+	const cursor = String(getCurrentCursor(input.record));
+	if (sinceCursor !== null && Number(cursor) <= sinceCursor) {
+		return {
+			cursor,
+			truncated: false,
+			entries: [],
+			messages: [],
+			tree: {
+				id: input.record.address,
+				name: input.record.name ?? input.record.title ?? input.record.address,
+				state: getTerminalState(input.record),
+				mode: getTerminalMode(input.record),
+				keep: Boolean(input.record.keep),
+				parentId: input.record.parent ?? undefined,
+				terminalId: input.record.address,
+				sessionId: input.record.address,
+				children: [],
+			},
+		};
+	}
+
+	const window = applyLineWindow(allLines, input.head, input.tail);
+	const transcriptText = window.lines.join("\n");
+	const base = {
+		cursor,
+		complete: input.read.complete ?? false,
+		how: input.read.how,
+		truncated: window.truncated,
+		totalLines: allLines.length,
+		visibleLines: window.lines.length,
+	};
+
+	if (input.format === "messages") {
+		return {
+			...base,
+			entries: window.lines.map((line, index) => ({ index, cursor, role: "assistant", text: line })),
+			messages: [
+				{
+					role: "assistant",
+					cursor,
+					content: transcriptText,
+				},
+			],
+			tree: {
+				id: input.record.address,
+				name: input.record.name ?? input.record.title ?? input.record.address,
+				state: getTerminalState(input.record),
+				mode: getTerminalMode(input.record),
+				keep: Boolean(input.record.keep),
+				parentId: input.record.parent ?? undefined,
+				terminalId: input.record.address,
+				sessionId: input.record.address,
+				children: [],
+				message: transcriptText,
+			},
+		};
+	}
+
+	if (input.format === "tree") {
+		return {
+			...base,
+			entries: window.lines.map((line, index) => ({ index, cursor, kind: "screen", text: line })),
+			messages: [
+				{
+					role: "assistant",
+					cursor,
+					content: transcriptText,
+				},
+			],
+			tree: {
+				id: input.record.address,
+				name: input.record.name ?? input.record.title ?? input.record.address,
+				state: getTerminalState(input.record),
+				mode: getTerminalMode(input.record),
+				keep: Boolean(input.record.keep),
+				parentId: input.record.parent ?? undefined,
+				terminalId: input.record.address,
+				sessionId: input.record.address,
+				children: [],
+				transcript: window.lines,
+			},
+		};
+	}
+
+	return {
+		...base,
+		entries: window.lines.map((line, index) => ({ index, cursor, kind: "screen", text: line })),
+		messages: [
+			{
+				role: "assistant",
+				cursor,
+				content: transcriptText,
+			},
+		],
+		tree: {
+			id: input.record.address,
+			name: input.record.name ?? input.record.title ?? input.record.address,
+			state: getTerminalState(input.record),
+			mode: getTerminalMode(input.record),
+			keep: Boolean(input.record.keep),
+			parentId: input.record.parent ?? undefined,
+			terminalId: input.record.address,
+			sessionId: input.record.address,
+			children: [],
+		},
+	};
+}
+
+async function stopOrKillTerminal(id: string, kind: "interrupt" | "kill"): Promise<TerminalRecord> {
+	const target = await resolveTerminalRecord(id);
+	const command = kind === "interrupt" ? "interrupt" : "kill";
+	const result = await runHc([command, target.address]);
+	if (result.exitCode !== 0) {
+		throw new Error(`hc ${command} failed for ${target.address}: ${result.stderr || result.stdout}`.trim());
+	}
+	try {
+		return await resolveTerminalRecord(target.address);
+	} catch {
+		return {
+			...target,
+			state: "finished",
+			reason: kind === "kill" ? "killed" : "interrupted",
+			exit_code: kind === "kill" ? (target.exit_code ?? 1) : target.exit_code,
+		};
+	}
+}
+
+export default function (pi: ExtensionAPI) {
+	if (process.env[SUBAGENT_CHILD_ENV] === "1") return;
+
+	pi.registerTool({
+		name: "subagent",
+		label: "Subagent",
+		description: "Launch a Subagent for a delegated task in Herdr App.",
+		promptSnippet: "Launch a delegated Subagent for a one-shot or keep-mode task.",
+		promptGuidelines: [
+			"Use subagent when a task can be delegated to a separate Pi process and the parent should continue working.",
+			"Use subagent with keep=false for disposable one-shot work.",
+			"Use subagent with keep=true when the work must remain inspectable in Herdr App and coordinate over pi-intercom.",
+			"Use subagent_agent with self=true to identify your own session before using interrupt, kill, or rm.",
+			"Use subagent with background=true when the child should not be presented in Herdr App.",
+			"Use subagent to run work in Herdr App, not the herdr CLI/TUI.",
+		],
+		parameters: Type.Object({
+			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
+			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
+			prompt: Type.Optional(Type.String({ description: "Initial task prompt." })),
+			keep: Type.Optional(Type.Boolean({ description: "Keep the subagent session around after the task finishes." })),
+			background: Type.Optional(Type.Boolean({ description: "Launch without Herdr-visible presentation. Defaults to false." })),
+			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata for Herdr App." }))),
+		}),
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
+
+			if (!params.prompt?.trim() && !params.keep) {
+				throw new Error("subagent requires a prompt when keep is false.");
+			}
+
+			const cwd = path.resolve(ctx.cwd, params.cwd ?? ".");
+			const name = params.name?.trim() || makeDisplayName(params.prompt ?? "subagent");
+			const parentId = ctx.sessionManager.getSessionId();
+			const labels = params.labels ?? {};
+
+			if (params.keep) {
+				const background = params.background ?? false;
+				const result = await (background ? spawnInteractiveKeepSubagent : spawnVisibleHerdrAgent)({
+					cwd,
+					name,
+					prompt: params.prompt ?? "",
+					labels: { parentId, ...labels },
+					parentId,
+				});
+
+				onUpdate?.({
+					content: [{ type: "text", text: background ? `Launched background keep-mode subagent ${name} at ${formatDisplayPath(cwd) ?? cwd}.` : `Launched keep-mode subagent ${name} in Herdr App at ${formatDisplayPath(cwd) ?? cwd}.` }],
+					details: {
+						id: name,
+						name,
+						state: "running",
+						mode: "keep",
+						keep: true,
+						background,
+						visible: !background,
+						parentId,
+						cwd,
+						displayCwd: formatDisplayPath(cwd),
+						sessionId: result.address,
+						terminalId: result.address,
+						labels: { parentId, ...labels },
+						launch: { command: result.command, args: result.args },
+						command: result.command,
+						args: result.args,
+						code: result.code,
+						stdout: result.stdout,
+						stderr: result.stderr,
+					},
+				});
+
+				return {
+					content: [{ type: "text", text: background ? `Background keep-mode subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` : `Keep-mode subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` }],
+					details: {
+						id: name,
+						name,
+						state: "running",
+						mode: "keep",
+						keep: true,
+						background,
+						visible: !background,
+						parentId,
+						cwd,
+						displayCwd: formatDisplayPath(cwd),
+						sessionId: result.address,
+						terminalId: result.address,
+						labels: { parentId, ...labels },
+						launch: { command: result.command, args: result.args },
+						command: result.command,
+						args: result.args,
+						code: result.code,
+						stdout: result.stdout,
+						stderr: result.stderr,
+					},
+				};
+			}
+
+			const outputState = await runPrintSubagent({ cwd, name, prompt: params.prompt ?? "", labels });
+			const output = outputState.stdout.trim();
+			const stderr = outputState.stderr.trim();
+			const ok = outputState.exitCode === 0 && outputState.signal === null;
+
+			if (!ok) {
+				throw new Error(
+					[
+						`Subagent ${name} failed.`,
+						outputState.exitCode !== null ? `exitCode: ${outputState.exitCode}` : null,
+						outputState.signal ? `signal: ${outputState.signal}` : null,
+						stderr ? `stderr:\n${stderr}` : null,
+					]
+						.filter(Boolean)
+						.join("\n\n"),
+				);
+			}
+
+			return {
+				content: [{ type: "text", text: output || "(no output)" }],
+				details: {
+					id: name,
+					name,
+					state: "finished",
+					mode: "print",
+					keep: false,
+					background: params.background ?? false,
+					parentId,
+					cwd,
+					displayCwd: formatDisplayPath(cwd),
+					labels,
+					launch: { command: outputState.launch.command, args: outputState.launch.args },
+					exitCode: outputState.exitCode,
+					signal: outputState.signal,
+					stderr: stderr || undefined,
+					stdout: output || undefined,
+				},
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_agent",
+		label: "Subagent Agent",
+		description: "Return a single subagent with added session details.",
+		promptSnippet: "Inspect one subagent by id, or use self=true to inspect the current session.",
+		parameters: Type.Object({
+			id: Type.Optional(Type.String({ description: "Subagent id, session id, or terminal id." })),
+			self: Type.Optional(Type.Boolean({ description: "When true, inspect the current session instead of a supplied id." })),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const currentTerminalId = await resolveCurrentTerminalAddress();
+			const result = await coreAgentSubagent({
+				id: params.id,
+				self: params.self,
+				cwd: ctx.cwd,
+				currentSessionFile: ctx.sessionManager.getSessionFile(),
+				currentTerminalId,
+			});
+			return {
+				content: [{ type: "text", text: `${result.id} ${result.name} ${result.state} ${result.mode} ${result.displayCwd ?? result.cwd ?? ""}`.trim() }],
+				details: result,
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_list",
+			label: "Subagent List",
+			description: "List subagents, or narrow to the current session's children.",
+			promptSnippet: "List subagents, optionally narrowing to children of the current session.",
+			parameters: Type.Object({
+				parentId: Type.Optional(Type.String({ description: "Optional parent id to list children for. Omit to list everything." })),
+				self: Type.Optional(Type.Boolean({ description: "When true, list children of the current session." })),
+				since: Type.Optional(Type.String({ description: "Optional cursor for incremental listing." })),
+				includeFinished: Type.Optional(Type.Boolean({ description: "When false, only active children are returned." })),
+				descendants: Type.Optional(Type.Boolean({ description: "When true, include nested children recursively." })),
+			}),
+			async execute(_toolCallId, params, _signal, _onUpdate) {
+				const parentId = params.self
+					? await resolveCurrentTerminalAddress()
+					: params.parentId?.trim() && params.parentId.trim() !== "self"
+						? params.parentId.trim()
+						: undefined;
+				const result = await coreListSubagents({
+					parentId,
+				since: params.since,
+				includeFinished: params.includeFinished,
+				descendants: params.descendants,
+			});
+
+			return {
+				content: [{ type: "text", text: result.records.length > 0 ? result.records.map((record) => `${record.id} ${record.name} ${record.state}${record.keep ? " keep" : ""}${record.displayCwd ? ` ${record.displayCwd}` : ""}`).join("\n") : "(no subagents)" }],
+				details: result,
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_session",
+		label: "Subagent Session",
+		description: "Return the latest matching subagent session record plus transcript data; require a window filter.",
+		promptSnippet: "Read the latest matching subagent session by id, session id, or terminal id with --head, --tail, or --since.",
+		parameters: Type.Object({
+			id: Type.String({ description: "Subagent id, session id, or terminal id." }),
+			head: Type.Optional(Type.Number({ description: "Number of leading entries/messages to return." })),
+			tail: Type.Optional(Type.Number({ description: "Number of trailing entries/messages to return." })),
+			since: Type.Optional(Type.String({ description: "Return entries after this cursor." })),
+			format: Type.Optional(Type.Union([
+				Type.Literal("entries"),
+				Type.Literal("messages"),
+				Type.Literal("tree"),
+			], { description: "Transcript format to return." })),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const currentTerminalId = await resolveCurrentTerminalAddress();
+			const result = await coreSessionSubagent({
+				id: params.id,
+				head: params.head,
+				tail: params.tail,
+				since: params.since,
+				format: params.format,
+				cwd: ctx.cwd,
+				currentSessionFile: ctx.sessionManager.getSessionFile(),
+				currentTerminalId,
+			});
+
+			return {
+				content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+				details: result,
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_rm",
+		label: "Subagent RM",
+		description: "Remove a subagent artifact.",
+		promptSnippet: "Remove a subagent artifact by id, session id, or terminal id.",
+		parameters: Type.Object({
+			id: Type.String({ description: "Subagent id, session id, or terminal id." }),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const currentId = await resolveCurrentTerminalAddress();
+			const target = await resolveTerminalRecord(params.id);
+			forbidSelfAction(currentId, target.address, "remove");
+			const result = await coreRmSubagent(target.address);
+			const stateBits = [
+				result.state ? `state=${result.state}` : null,
+				result.status ? `status=${result.status}` : null,
+				result.keep === undefined ? null : `keep=${String(result.keep)}`,
+				result.rm === undefined ? null : `rm=${String(result.rm)}`,
+			].filter((value): value is string => Boolean(value));
+			const detailText = `Removed subagent ${result.id}${stateBits.length > 0 ? ` (${stateBits.join(", ")})` : ""}.`;
+			ctx.ui.notify(`Removed ${result.id}`, "info");
+			return {
+				content: [{ type: "text", text: detailText }],
+				details: result,
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_interrupt",
+		label: "Subagent Interrupt",
+		description: "Send an interrupt to a subagent.",
+		promptSnippet: "Interrupt a subagent by id, session id, or terminal id.",
+		parameters: Type.Object({
+			id: Type.String({ description: "Subagent id, session id, or terminal id." }),
+			reason: Type.Optional(Type.String({ description: "Optional human-readable reason." })),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate) {
+			const currentId = await resolveCurrentTerminalAddress();
+			const target = await resolveTerminalRecord(params.id);
+			forbidSelfAction(currentId, target.address, "interrupt");
+			const result = await coreInterruptSubagent(target.address, { reason: params.reason });
+			return {
+				content: [{ type: "text", text: result.interrupted ? `Interrupted subagent ${result.id}.` : `Interrupt requested for subagent ${result.id}.` }],
+				details: { ...result, reason: params.reason },
+			};
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_kill",
+		label: "Subagent Kill",
+		description: "Force termination of a subagent immediately.",
+		promptSnippet: "Force-kill a subagent by id, session id, or terminal id.",
+		parameters: Type.Object({
+			id: Type.String({ description: "Subagent id, session id, or terminal id." }),
+			reason: Type.Optional(Type.String({ description: "Optional human-readable reason." })),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate) {
+			const currentId = await resolveCurrentTerminalAddress();
+			const target = await resolveTerminalRecord(params.id);
+			forbidSelfAction(currentId, target.address, "kill");
+			const result = await coreKillSubagent(target.address, { reason: params.reason });
+			return {
+				content: [{ type: "text", text: result.killed ? `Killed subagent ${result.id}.` : `Kill requested for subagent ${result.id}.` }],
+				details: { ...result, reason: params.reason },
+			};
+		},
+	});
+}
