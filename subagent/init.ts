@@ -20,6 +20,15 @@ export function resolveInitShell(): "pwsh" | "bash" | "zsh" | "sh" {
  return cachedInitShell = process.platform === "darwin" ? "zsh" : "sh";
 }
 
+// Quote names as literal shell arguments, never executable shell text.
+export function prependDubbed(init?: string[], dubbed?: string[]): string[] | undefined {
+ if (!dubbed?.length) return init;
+ if (dubbed.some(name => !name.trim())) throw new Error("dubbed names must not be blank.");
+ const pwsh = resolveInitShell() === "pwsh";
+ const quote = (text: string) => `'${text.replaceAll("'", pwsh ? "''" : "'\\''")}'`;
+ return [`dubbed ${dubbed.map(quote).join(" ")}`, ...(init ?? [])];
+}
+
 // Init and Pi share a shell, preserving environment and working-directory changes.
 export async function withInit(
  invocation: { command: string; args: string[] },
@@ -28,7 +37,8 @@ export async function withInit(
  options: { noProfile?: boolean; gateFile?: string; keep?: boolean; dissolve?: boolean } = {},
 ): Promise<{ command: string; args: string[] }> {
  validateShellOptions(options.dissolve, init);
- if (options.dissolve) return invocation;
+ if (options.dissolve && !init?.length) return invocation;
+ const keepShell = Boolean(options.keep && !options.dissolve);
  if (init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
  const shell = resolveInitShell();
  if (shell === "pwsh") {
@@ -46,10 +56,10 @@ export async function withInit(
     `if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Init command ${index + 1} failed.' }`,
    ]),
    `& ${[invocation.command, ...invocation.args].map(quote).join(" ")}`,
-   ...(options.keep ? [] : ["if (-not $?) { exit 1 }", "exit $LASTEXITCODE"]),
+   ...(keepShell ? [] : ["if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }", "if (-not $?) { exit 1 }", "exit 0"]),
   ].join("\n");
   await writeFile(file, script, { encoding: "utf8", mode: 0o600 });
-  return { command: "pwsh", args: ["-NoLogo", ...(options.noProfile ? ["-NoProfile"] : []), ...(options.keep ? ["-NoExit", "-Command", `try { . ${quote(file)} } catch { Write-Error $_; exit 1 }`] : ["-File", file])] };
+  return { command: "pwsh", args: ["-NoLogo", ...(options.noProfile ? ["-NoProfile"] : []), ...(keepShell ? ["-NoExit", "-Command", `try { . ${quote(file)} } catch { Write-Error $_; exit 1 }`] : ["-File", file])] };
  }
  const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
  const file = path.join(folder, "init.sh");
@@ -67,7 +77,7 @@ export async function withInit(
   "set -e",
   ...gate,
   ...(init ?? []),
-  ...(options.keep ? ["set +e", pi, `exec ${restartShell} -i`] : [pi]),
+  ...(keepShell ? ["set +e", pi, `exec ${restartShell} -i`] : [options.dissolve ? `exec ${pi}` : pi]),
   "",
  ].join("\n"), { encoding: "utf8", mode: 0o600 });
  return { command: shell, args: [file] };

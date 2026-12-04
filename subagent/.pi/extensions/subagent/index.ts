@@ -18,7 +18,7 @@ import {
 } from "../../../subagent-core.ts";
 
 import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "../../../station.ts";
-import { withInit } from "../../../init.ts";
+import { prependDubbed, withInit } from "../../../init.ts";
 import { resolveHarness, validateShellOptions } from "../../../harness.ts";
 import { waitForStartupAck } from "../../../startup-ack.ts";
 import { normalizeCwd } from "../../../paths.ts";
@@ -698,8 +698,9 @@ export default function (pi: ExtensionAPI) {
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
 			prompt: Type.Optional(Type.String({ description: "Initial task prompt. Required when submit is true (the default); omit with submit=false for an empty standby agent." })),
 			init: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops launch; environment and cwd changes carry into Pi." })),
+			dubbed: Type.Optional(Type.Array(Type.String(), { description: "Names shown on the Herdr tab. Passed as literal arguments to dubbed before other init commands." })),
 			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires keep=true." })),
-			dissolve: Type.Optional(Type.Boolean({ description: "Invoke the harness directly instead of wrapping in a shell. Defaults to false. Cannot be combined with init." })),
+			dissolve: Type.Optional(Type.Boolean({ description: "Leave no shell open after Pi exits. With init, run setup first in the same shell; otherwise launch Pi directly. Defaults to false." })),
 			args: Type.Optional(Type.Array(Type.String(), { description: "Extra harness argv elements in order, preserving boundaries (including empty strings). Not shell init. Omitted or empty adds nothing." })),
 			harness: Type.Optional(Type.String({ description: "Pi-compatible executable name or path. Defaults to SUBAGENT_PI_BINARY or pi; not an arbitrary agent protocol." })),
 			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for init commands; profiles load by default on Windows." })),
@@ -709,6 +710,7 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
+			params = { ...params, init: prependDubbed(params.init, params.dubbed) };
 			validateShellOptions(params.dissolve, params.init);
 			resolveHarness(params.harness);
 			if (params.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");

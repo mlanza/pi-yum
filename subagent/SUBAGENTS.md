@@ -71,7 +71,7 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - If `prompt` is omitted, `keep` must be `true`.
 - `dissolve?: boolean`
   - Default: `false`: run inside a shell. In keep-mode, the same shell remains interactive after Pi exits; init environment, cwd, variables, and functions stay in that shell. Print-mode still exits and returns captured output.
-  - `true`: invoke the harness directly, with no shell left after it exits. Cannot be combined with `init`; validation fails before launch.
+  - `true`: leave no shell open after Pi exits. With `init`, run setup in the same shell first, then replace it with Pi on POSIX or invoke Pi and exit with its status on PowerShell. Without init, invoke the harness directly.
   - Direct invocation opts out of shell-side startup gating; Herdr presentation and Pi startup acknowledgment still occur.
   - CLI: `--dissolve`.
 - `args?: string[]`
@@ -82,8 +82,11 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - Pi-compatible executable name or path, shared by the extension and CLI (`--harness <executable>`).
   - Defaults to `SUBAGENT_PI_BINARY` when set, otherwise `pi`. An explicit value wins; blank values are rejected.
   - This selects an executable, not a new agent protocol: Pi CLI flags and the startup-extension protocol remain required.
+- `dubbed?: string[]`
+  - Names shown on the Herdr tab, distinct from the stable agent name. Prepends one literal shell-quoted `dubbed` command before other init commands.
+  - CLI: repeat `--dubbed <name>`. Empty arrays add nothing; blank names are rejected.
 - `init?: string[]`
-  - Ordered shell commands before Pi; environment and cwd changes carry into Pi. Requires `dissolve: false`.
+  - Ordered shell commands before Pi; environment and cwd changes carry into Pi, including with `dissolve: true`.
   - CLI: repeat `--init <command>`. Windows PowerShell loads profiles by default; `noProfile: true` / `--no-profile` skips them. Unix uses POSIX sh.
 - `background?: boolean`
   - Optional presentation toggle.

@@ -190,14 +190,14 @@ for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launc
  assert.deepEqual(Array.from(argv.slice(0,args.length)),args);
 });
 checkpoint('launch', 'invalid CLI shell/harness options fail before launch', async () => {
- for(const params of [{dissolve:true,init:['echo setup']},{harness:' '}]) {
-  const h=harness();await assert.rejects(h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',...params}),/cannot be combined|nonblank/);
+ for(const params of [{dissolve:true,init:[' ']},{harness:' '}]) {
+  const h=harness();await assert.rejects(h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',...params}),/blank/);
   assert.equal(h.calls.length,0);
  }
 });
 checkpoint('launch', 'invalid shell/harness options fail before launch', async () => {
- for(const params of [{dissolve:true,init:['echo setup']},{harness:' '}]) {
-  const h=harness();await assert.rejects(launch(h,params),/cannot be combined|nonblank/);
+ for(const params of [{dissolve:true,init:[' ']},{harness:' '}]) {
+  const h=harness();await assert.rejects(launch(h,params),/blank/);
   assert.equal(h.calls.length,0);
  }
 });

@@ -11,15 +11,28 @@ const code=ts.transpileModule(fs.readFileSync('subagent/init.ts','utf8'),{compil
 const harnessExports={};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('subagent/harness.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:harnessExports,process});
 vm.runInNewContext(code,{exports:exportsObject,require:id=>id.endsWith('harness.ts')?harnessExports:require(id),process});
-const {withInit,resolveInitShell}=exportsObject;
+const {withInit,resolveInitShell,prependDubbed}=exportsObject;
 const shell=resolveInitShell();
 const isPwsh=shell==='pwsh';
 const shellQuote=s=>"'"+s.replaceAll("'",isPwsh?"''":"'\\''")+"'";
 
-test('dissolve directly invokes Pi and rejects init',async()=>{
+test('dubbed prepends one literal command without changing caller init',()=>{
+ const init=['echo setup'];
+ const names=['@Devon','Developer',"O'Brien",'$literal; "quoted"'];
+ const result=prependDubbed(init,names);
+ assert.equal(result[0],`dubbed ${names.map(shellQuote).join(' ')}`);
+ assert.deepEqual(Array.from(result.slice(1)),init);
+ assert.deepEqual(init,['echo setup']);
+ assert.equal(prependDubbed(init,[]),init);
+ assert.equal(prependDubbed(undefined,undefined),undefined);
+ assert.throws(()=>prependDubbed(init,[' ']),/must not be blank/);
+ assert.doesNotThrow(()=>harnessExports.validateShellOptions(true,result));
+});
+
+test('dissolve directly invokes Pi without setup',async()=>{
  const invocation={command:'custom-pi',args:['-p','task']};
  assert.equal(await withInit(invocation,[],os.tmpdir(),{dissolve:true}),invocation);
- await assert.rejects(withInit(invocation,['echo setup'],os.tmpdir(),{dissolve:true}),/cannot be combined with init/);
+ await assert.rejects(withInit(invocation,[' '],os.tmpdir(),{dissolve:true}),/must not be blank/);
 });
 for(const keep of [false,true]) for(const dissolve of [false,true]) test(`argv boundaries survive shell/direct launch (keep=${keep}, dissolve=${dissolve})`,{timeout:15000},async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-argv-'));
@@ -52,12 +65,12 @@ test('harness defaults, overrides, legacy environment, and blank validation',()=
  } finally {if(prior===undefined)delete process.env.SUBAGENT_PI_BINARY;else process.env.SUBAGENT_PI_BINARY=prior;}
 });
 
-test('init commands preserve order, environment, cwd, and literal Pi arguments',async()=>{
+for(const dissolve of [false,true]) test(`init preserves order, environment, cwd, and literal Pi arguments (dissolve=${dissolve})`,async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-init-test-'));
  try {
   const target=path.join(folder,'child');fs.mkdirSync(target);
   const init=isPwsh?["$env:SUBAGENT_INIT_TEST = 'first'","$env:SUBAGENT_INIT_TEST += '-second'",`Set-Location ${shellQuote(target)}`]:["export SUBAGENT_INIT_TEST=first","export SUBAGENT_INIT_TEST=$SUBAGENT_INIT_TEST-second",`cd ${shellQuote(target)}`];
-  const invocation=await withInit({command:process.execPath,args:['-e','console.log(JSON.stringify({value:process.env.SUBAGENT_INIT_TEST,cwd:process.cwd(),arg:process.argv[1]}))',"Joke? 'quoted' $literal"]},init,folder,{noProfile:true});
+  const invocation=await withInit({command:process.execPath,args:['-e','console.log(JSON.stringify({value:process.env.SUBAGENT_INIT_TEST,cwd:process.cwd(),arg:process.argv[1]}))',"Joke? 'quoted' $literal"]},init,folder,{noProfile:true,dissolve,keep:dissolve});
   const result=spawnSync(invocation.command,invocation.args,{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
   const data=JSON.parse(result.stdout.trim());
@@ -65,13 +78,23 @@ test('init commands preserve order, environment, cwd, and literal Pi arguments',
  }finally{fs.rmSync(folder,{recursive:true,force:true});}
 });
 
-test('failed init prevents later commands and Pi from starting',async()=>{
+for(const dissolve of [false,true]) test(`failed init prevents later commands and Pi (dissolve=${dissolve})`,async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-init-fail-'));
  try{
-  const invocation=await withInit({command:process.execPath,args:['-e','console.log("PI_STARTED")']},[isPwsh?"throw 'setup failed'":"false",isPwsh?"Write-Output 'LATER_COMMAND'":"echo LATER_COMMAND"],folder,{noProfile:true});
+  const invocation=await withInit({command:process.execPath,args:['-e','console.log("PI_STARTED")']},[isPwsh?"throw 'setup failed'":"false",isPwsh?"Write-Output 'LATER_COMMAND'":"echo LATER_COMMAND"],folder,{noProfile:true,dissolve,keep:dissolve});
   const result=spawnSync(invocation.command,invocation.args,{encoding:'utf8'});
   assert.notEqual(result.status,0);assert.doesNotMatch(result.stdout,/PI_STARTED|LATER_COMMAND/);
  }finally{fs.rmSync(folder,{recursive:true,force:true});}
+});
+
+test('dissolve with init exits with Pi status even in keep mode',async()=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-dissolve-'));
+ try {
+  const invocation=await withInit({command:process.execPath,args:['-e','process.exit(7)']},[isPwsh?"$env:SETUP_DONE='yes'":"export SETUP_DONE=yes"],folder,{noProfile:true,dissolve:true,keep:true});
+  const result=spawnSync(invocation.command,invocation.args,{encoding:'utf8',timeout:10000});
+  assert.equal(result.status,7,result.stderr);
+  if(!isPwsh)assert.match(fs.readFileSync(invocation.args[0],'utf8'),/\nexec /);
+ } finally {fs.rmSync(folder,{recursive:true,force:true});}
 });
 
 test('no init still launches Pi through the resolved shell',async()=>{

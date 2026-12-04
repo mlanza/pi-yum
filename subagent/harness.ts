@@ -5,5 +5,5 @@ export function resolveHarness(harness?: string, legacyBinary?: string): string 
 }
 
 export function validateShellOptions(dissolve?: boolean, init?: string[]): void {
- if (dissolve && init?.length) throw new Error("dissolve=true cannot be combined with init commands; init requires a shell.");
+ if (init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
 }
