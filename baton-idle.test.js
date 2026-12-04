@@ -1,0 +1,134 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { installIdleBaton } from './baton-idle.js';
+
+function harness(flags = { 'baton-tokens': '60000' }) {
+  const events = new Map(), timers = new Map(), sent = [], notices = [], shortcuts = new Map(), entries = [];
+  let id = 0, raw, busy = false, editor = '';
+  const ctx = {
+    isIdle: () => !busy, hasPendingMessages: () => false,
+    getContextUsage: () => ({ tokens: 67000, percent: 6.4 }),
+    sessionManager: { getSessionId: () => 'test-session', getEntries: () => entries },
+    abort() { busy = false; },
+    ui: { notify: text => notices.push(text), getEditorText: () => editor,
+      onTerminalInput: handler => { raw = handler; return () => { raw = undefined; }; } },
+  };
+  const idleBaton = installIdleBaton({
+    registerFlag() {}, getFlag: name => flags[name],
+    registerShortcut: (key, options) => shortcuts.set(key, options.handler),
+    appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }),
+    on: (name, handler) => events.set(name, handler),
+    sendUserMessage: (...args) => sent.push(args),
+  }, { setTimer: (fn, ms) => { timers.set(++id, { fn, ms }); return id; }, clearTimer: id => timers.delete(id) });
+  const emit = (name, event = {}) => events.get(name)?.(event, ctx);
+  const tick = () => { const [key, timer] = timers.entries().next().value; timers.delete(key); timer.fn(); return timer.ms; };
+  emit('session_start');
+  return { emit, tick, timers, sent, notices, ctx, disable: () => idleBaton.disable(ctx), raw: data => raw(data),
+    shortcut: key => shortcuts.get(key)(ctx),
+    set busy(value) { busy = value; }, set editor(value) { editor = value; } };
+}
+
+test('idle warning, visible completed summary, then command dispatch', () => {
+  const h = harness();
+  assert.equal(h.timers.size, 0);
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.tick(), 30000);
+  assert.equal(h.notices.length, 2);
+  assert.equal(h.notices.at(-1), 'Passing baton in 10 seconds.  Press Esc to cancel, /baton:disable to disable.');
+  assert.equal(h.tick(), 10000);
+  assert.match(h.sent[0][0], /exactly one/);
+  h.emit('message_end', { message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Summary' }] } });
+  assert.equal(h.sent.length, 1);
+  h.emit('agent_settled');
+  assert.match(h.sent[1][0], /^\/baton --submit Continue from this handoff\./);
+  assert.deepEqual(h.sent[1][1], { expandPromptTemplates: true });
+  assert.equal(h.timers.size, 0);
+});
+
+test('startup warning describes idle time and only configured triggers', () => {
+  assert.equal(harness({}).notices.length, 0);
+  const tokens = harness().notices[0];
+  assert.equal(tokens, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 60000 tokens.');
+  const percent = harness({ 'baton-percent': '60', 'baton-idle': '5' }).notices[0];
+  assert.equal(percent, '⚠️ Baton will pass automatically after about 5 seconds of idleness if context > 60%.');
+  const both = harness({ 'baton-percent': '60', 'baton-tokens': '60000' }).notices[0];
+  assert.equal(both, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 60% or > 60000 tokens.');
+});
+
+test('Esc cancels countdown until human input, not extension input', () => {
+  const h = harness();
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled'); h.tick();
+  assert.equal(h.raw('\x1b'), undefined); assert.equal(h.timers.size, 0);
+  assert.equal(h.notices.at(-1), 'Automatic baton cancelled.');
+  const noticeCount = h.notices.length;
+  h.emit('agent_settled', { aborted: true });
+  assert.equal(h.notices.length, noticeCount);
+  h.emit('input', { source: 'extension' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 0);
+  h.emit('input', { source: 'rpc' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 1);
+});
+
+for (const stage of ['idle', 'warning', 'summary']) test(`disable command disables automatic baton during ${stage}`, () => {
+  const h = harness();
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  if (stage !== 'idle') h.tick();
+  if (stage === 'summary') { h.tick(); h.busy = true; }
+  h.disable();
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.ctx.isIdle(), true);
+  assert.match(h.notices.at(-1), /disabled for the remainder/);
+  h.emit('message_end', { message: { role: 'assistant', stopReason: 'stop', content: 'Summary' } });
+  const sentCount = h.sent.length;
+  h.emit('agent_settled');
+  assert.equal(h.sent.length, sentCount);
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 0);
+  h.emit('session_shutdown'); h.emit('session_start', { reason: 'reload' });
+  h.emit('input', { source: 'rpc' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 0);
+});
+
+for (const stopReason of ['aborted', 'error', 'length']) test(`no replacement after ${stopReason} summary`, () => {
+  const h = harness();
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled'); h.tick(); h.tick();
+  h.emit('message_end', { message: { role: 'assistant', stopReason, content: 'partial' } });
+  h.emit('agent_settled', { aborted: stopReason === 'aborted' });
+  assert.equal(h.sent.length, 1); assert.equal(h.timers.size, 0);
+});
+
+test('no thresholds means no watching; percent works independently', () => {
+  const disabled = harness({});
+  disabled.emit('input', { source: 'interactive' }); disabled.emit('agent_settled');
+  assert.equal(disabled.timers.size, 0);
+  const enabled = harness({ 'baton-percent': '6', 'baton-idle': '2' });
+  enabled.emit('input', { source: 'interactive' }); enabled.emit('agent_settled');
+  assert.equal(enabled.tick(), 2000); assert.equal(enabled.notices.length, 2);
+});
+
+test('Space outside countdown passes through and does not disable watching', () => {
+  const h = harness();
+  assert.equal(h.raw(' '), undefined);
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.raw(' '), undefined);
+  assert.equal(h.timers.size, 1);
+});
+
+test('disable during ordinary work does not abort it', () => {
+  const h = harness();
+  h.busy = true;
+  h.disable();
+  assert.equal(h.ctx.isIdle(), false); // The extension leaves ordinary abort to Pi.
+  assert.match(h.notices.at(-1), /disabled for the remainder/);
+  h.busy = false;
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 0);
+});
+
+test('shutdown clears timer and typing cancels warning', () => {
+  const h = harness();
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled'); h.tick();
+  h.raw('x'); assert.equal(h.timers.size, 0);
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  h.emit('session_shutdown'); assert.equal(h.timers.size, 0);
+});

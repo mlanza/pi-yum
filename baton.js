@@ -10,15 +10,19 @@
  *   /baton now summarize       → new session + auto-trigger with addendum
  *   tools.baton({})                          → same as /baton
  *   tools.baton({ addendum: "Continue…" })  → same as /baton <addendum>
+ *   tools.baton({ addendum: "Continue…", submit: false }) → editable handoff
+ *   /baton --no-submit Continue… → editable handoff with addendum
+ *   /baton --submit             → submit carried context without addendum
  *
  * Based on PRD: leap-prd.md (s/baton/leap)
  * Document version: 1.0.0
  */
 
-import { appendFile, mkdir } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { installIdleBaton } from "./baton-idle.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -84,7 +88,8 @@ function getLastAssistantMessage(branch) {
       entry &&
       entry.type === "message" &&
       entry.message &&
-      entry.message.role === "assistant"
+      entry.message.role === "assistant" &&
+      assistantContentToText(entry.message.content)
     ) {
       return {
         content: entry.message.content,
@@ -123,17 +128,64 @@ function assistantContentToText(content) {
  * @param {import("@earendil-works/pi-coding-agent").ExtensionAPI} pi
  */
 export default function (pi) {
+  const idleBaton = installIdleBaton(pi);
+  pi.registerFlag("baton-file", {
+    type: "string",
+    description: "File whose contents are prepended to each baton handoff",
+  });
+
+  // Keep this alongside baton so existing extension registrations load it.
+  pi.registerTool({
+    name: "context_use",
+    label: "Context Usage",
+    description: "Report estimated current context tokens, context-window size, and percentage used. Token count and percentage may be unknown.",
+    promptSnippet: "Inspect current context usage",
+    parameters: Type.Object({}),
+    async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+      const usage = ctx.getContextUsage();
+      return {
+        content: [{
+          type: "text",
+          text: usage ? JSON.stringify(usage) : "Context usage is currently unavailable.",
+        }],
+        details: { usage: usage ?? null },
+      };
+    },
+  });
+
+  let pendingCommand = null;
+
+  pi.on("agent_settled", (event) => {
+    if (!pendingCommand) return;
+    const command = pendingCommand;
+    pendingCommand = null;
+    if (event.aborted) return;
+    // Dispatch only when idle: queued follow-ups do not execute commands.
+    pi.sendUserMessage(command, { expandPromptTemplates: true });
+  });
+
+  pi.registerCommand("baton:disable", {
+    description: "Disable automatic baton for the remainder of this session.",
+    handler: async (_args, ctx) => {
+      pendingCommand = null;
+      idleBaton.disable(ctx);
+    },
+  });
+
   // ---- Slash command: /baton [addendum] -----------------------------------
 
   pi.registerCommand("baton", {
     description:
       "Restart the session with the last assistant response carried forward. " +
-      "Optionally append an addendum that is immediately sent to the agent.",
+      "Optionally append an addendum. Use --no-submit to edit first or --submit to act immediately. Use /baton:disable to disable automatic baton for this session.",
 
     /** @param {string} args @param {import("@earendil-works/pi-coding-agent").ExtensionCommandContext} ctx */
     handler: async (args, ctx) => {
       const startTs = performance.now();
-      const addendum = (args ?? "").trim();
+      let addendum = (args ?? "").trim();
+      const flag = addendum.match(/^--(no-submit|submit)(?:\s+|$)/);
+      if (flag) addendum = addendum.slice(flag[0].length).trim();
+      const submit = flag ? flag[1] === "submit" : Boolean(addendum);
       const truncatedAddendum = addendum.slice(0, MAX_ADDENDUM_LENGTH);
 
       // 1. Wait for the agent to finish if it's still working.
@@ -162,33 +214,32 @@ export default function (pi) {
 
       // 3. Extract the last assistant content as plain text.
       const lastText = assistantContentToText(lastAssistant.content);
+      let prefix = "";
+      const batonFile = pi.getFlag("baton-file");
+      if (batonFile) {
+        try {
+          const contents = await readFile(resolve(ctx.cwd, batonFile), "utf8");
+          prefix = contents.trimEnd() + "\n\n";
+        } catch (error) {
+          ctx.ui.notify(`Cannot baton: unable to read --baton-file: ${error.message}`, "error");
+          return;
+        }
+      }
 
       // 4. Start a fresh session.
-      //    - With addendum: auto-trigger the agent by sending the continuation
-      //      prompt as a user message.
-      //    - Without addendum: place the last context in the editor and wait
-      //      for the user to type their input.
+      //    Submit immediately or stage the full handoff for editing.
       let cancelled = false;
       try {
         const result = await ctx.newSession({
           parentSession: ctx.sessionManager.getSessionFile() ?? undefined,
 
           withSession: async (replacementCtx) => {
-            if (truncatedAddendum) {
-              // Auto-trigger: send context + addendum as a user message.
-              const prompt = `[Carrying forward from previous session]
-
-${lastText}
-
-🔔 Heads-Up:
-${truncatedAddendum}`;
+            const prompt = prefix + `[Carrying forward from previous session]\n\n${lastText}` +
+              (truncatedAddendum ? `\n\n🔔 Heads-Up:\n${truncatedAddendum}` : "");
+            if (submit) {
               await replacementCtx.sendUserMessage(prompt);
             } else {
-              // No addendum: seed the editor and wait for user input.
-              const editorText = `[Carrying forward from previous session]
-
-${lastText}`;
-              replacementCtx.ui.setEditorText(editorText);
+              replacementCtx.ui.setEditorText(prompt);
               replacementCtx.ui.notify(
                 "baton ready. Waiting for your input.",
                 "info",
@@ -226,10 +277,14 @@ ${lastText}`;
     promptSnippet: "Start a new session carrying forward the last response",
     promptGuidelines: [
       "Use baton when the conversation is getting long and you want a fresh session seeded with the last response.",
-      "Pass an addendum to immediately direct the agent in the new session (e.g., baton('Summarize the plan')).",
+      "Call baton on its own after writing a handoff summary. It ends the run and creates a fresh session.",
+      "Use baton with submit=false to leave the handoff and optional addendum editable; submit=true acts immediately. If omitted, an addendum triggers submission and no addendum waits for input.",
     ],
 
     parameters: Type.Object({
+      submit: Type.Optional(Type.Boolean({
+        description: "Submit the handoff immediately (true) or leave it editable (false). Defaults to whether an addendum is present.",
+      })),
       addendum: Type.Optional(
         Type.String({
           description:
@@ -242,7 +297,7 @@ ${lastText}`;
 
     /**
      * @param {string} _toolCallId
-     * @param {{ addendum?: string }} params
+     * @param {{ addendum?: string; submit?: boolean }} params
      * @param {AbortSignal} _signal
      * @param {(update: any) => void} _onUpdate
      * @param {import("@earendil-works/pi-coding-agent").ExtensionContext} ctx
@@ -282,12 +337,10 @@ ${lastText}`;
         };
       }
 
-      // Queue the /baton command as a follow-up user message so it runs
-      // after the current agent turn finishes.
-      pi.sendUserMessage(
-        addendum ? `/baton ${addendum}` : "/baton",
-        { deliverAs: "followUp" },
-      );
+      // End this run, then dispatch the command from agent_settled.
+      const submit = params.submit ?? Boolean(addendum);
+      pendingCommand = `/baton ${submit ? "--submit" : "--no-submit"}` +
+        (addendum ? ` ${addendum}` : "");
 
       await debugLog("tool", {
         addendum,
@@ -296,15 +349,14 @@ ${lastText}`;
         ok: true,
       });
 
-      const summary = addendum
-        ? `baton queued with addendum. The session will restart carrying ` +
-          `forward the last response, then process: "${addendum}".`
-        : "baton queued. The session will restart carrying forward the " +
-          "last response.";
+      const summary = "baton requested. After this run settles, a fresh session will " +
+        (submit ? "submit the carried response and addendum immediately." :
+          "leave the carried response and addendum in the editor for you to edit.");
 
       return {
         content: [{ type: "text", text: summary }],
-        details: {},
+        details: { submit, addendum },
+        terminate: true,
       };
     },
   });
