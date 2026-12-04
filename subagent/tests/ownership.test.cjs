@@ -111,6 +111,12 @@ for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch 
  assert.equal(label.some(a => a.startsWith('subagent.parentId=')), parent !== undefined);
  assert.equal(result.details.keep, true);
  assert.equal(result.details.state, 'running');
+ if (parent !== undefined) {
+  assert.match(prompts[0].text, /Parent terminal: owner/);
+  assert.doesNotMatch(prompts[0].text, /Parent session:/);
+  assert.match(prompts[0].text, /intercom's session list/);
+  assert.match(prompts[0].text, /terminal address is not a Pi session ID/);
+ }
 });
 for (const cli of [false, true]) checkpoint('launch', `real self resolver reaches launch owner (cli=${cli})`, async () => {
  const h = harness({ realResolver:true, env:{HC_TERMINAL_ID:'t58'}, getResult: args => ({stdout:JSON.stringify({address:args.at(-1),state:'live'})}) });
@@ -122,6 +128,9 @@ for (const cli of [false, true]) checkpoint('launch', `real self resolver reache
  assert.equal(cli ? result.parentId : result.details.parentId, expected);
  assert.ok(h.calls.some(a => a[0] === 'get' && a.at(-1) === expected));
  assert.ok(!h.calls.some(a => a[0] === 'get' && a.length === 2));
+ assert.ok(h.prompts[0].text.includes(`Parent terminal: ${expected}`));
+ assert.doesNotMatch(h.prompts[0].text, /Parent session:/);
+ assert.match(h.prompts[0].text, /intercom's session list/);
 });
 for (const cli of [false, true]) checkpoint('launch', `ambiguous self fails before launch (cli=${cli})`, async () => {
  const h = harness({realResolver:true,getResult:() => ({exitCode:7,stderr:JSON.stringify({error:{kind:'needs_target',message:'which terminal? t49, t58'}})})});

@@ -72,7 +72,7 @@ export async function launchSubagent(input: LaunchOptions) {
    ...(parentId ? [
     "You are a subagent: an owned child.",
     `Report results to your parent at Herdr terminal ${parentId}; ask your parent when a decision or clarification is needed.`,
-    "Use intercom to contact your parent, resolving its Pi session from the Herdr terminal address before sending.",
+    "To contact your parent, use intercom's session list to find the Pi session in your parent Herdr terminal, then send to that Pi session. The parent terminal address is not a Pi session ID.",
    ] : ["You are an agent: an independent peer with no owner. Follow the task's coordination instructions."]),
    ...Object.entries(labels).map(([key, value]) => `${key}: ${value}`),
    "", "Task:", input.prompt ?? "Remain available for follow-up.", "",

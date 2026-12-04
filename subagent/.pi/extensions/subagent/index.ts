@@ -104,14 +104,14 @@ function buildKeepPromptBody(input: {
 	const labelLines = Object.entries(input.labels ?? {}).map(([key, value]) => `${key}: ${value}`);
 	return [
 		`Name: ${input.name}`,
-		...(input.parentId ? [`Parent session: ${input.parentId}`] : ["Relationship: peer (no owner)"]),
+		...(input.parentId ? [`Parent terminal: ${input.parentId}`] : ["Relationship: peer (no owner)"]),
 		`Working directory: ${input.cwd}`,
 		...(labelLines.length > 0 ? ["", "Labels:", ...labelLines] : []),
 		"",
 		...(input.parentId ? [
 			"You are a subagent: an owned child.",
 			`Report results to your parent at Herdr terminal ${input.parentId}; ask your parent when a decision or clarification is needed.`,
-			"Use intercom to contact your parent, resolving its Pi session from the Herdr terminal address before sending.",
+			"To contact your parent, use intercom's session list to find the Pi session in your parent Herdr terminal, then send to that Pi session. The parent terminal address is not a Pi session ID.",
 		] : ["You are an agent: an independent peer with no owner. Follow the task's coordination instructions."]),
 		"",
 		"Task:",

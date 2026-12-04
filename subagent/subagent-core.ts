@@ -563,7 +563,8 @@ async function findChildSessionFile(options: { launch: ResolvedSessionLaunch; pa
 			const content = messageContentToText(entry.message?.content);
 			if (!content.includes(launchNameLine)) return false;
 			if (options.launch.parentId
-				? !content.includes(`Parent session: ${options.launch.parentId}`) && !content.includes(launchParentLine)
+				? !content.includes(`Parent terminal: ${options.launch.parentId}`)
+					&& !content.includes(`Parent session: ${options.launch.parentId}`) && !content.includes(launchParentLine)
 				: !content.includes("Relationship: peer (no owner)")) return false;
 			if (launchCwd) {
 				const recordedCwd = content.match(/^Working directory: (.+)$/m)?.[1]?.trim();
