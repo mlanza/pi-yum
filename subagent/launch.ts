@@ -55,7 +55,7 @@ export async function launchSubagent(input: LaunchOptions) {
  const name = input.name?.trim() || `subagent-${Math.random().toString(36).slice(2, 10)}`;
  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) throw new Error("Agent name must match ^[a-z][a-z0-9_-]{0,31}$.");
  const parentId = input.parent === undefined ? undefined : input.parent.trim() === "self"
-  ? input.currentTerminalId ?? await resolveCurrentTerminalAddress()
+  ? await resolveCurrentTerminalAddress(input.currentTerminalId)
   : (await resolveTerminalRecord(input.parent.trim())).address;
  const labels = { ...input.labels };
  for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];

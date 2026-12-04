@@ -45,7 +45,7 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - At capacity, throw `AGENT_LIMIT_REACHED` with existing agent references and tell the caller to message one of them instead.
 - `parent?: string`
   - Omit for an unowned peer. Keep-mode uses `hc run --no-parent`, without ownership labels or parent-reporting instructions.
-  - Use `"self"` for an owned child of the current Herdr terminal, or supply a Herdr terminal address/name; Pi session IDs are not terminal addresses.
+  - Use `"self"` for an owned child of the current Herdr terminal, or supply a Herdr terminal address/name; Pi session IDs are not terminal addresses. Caller resolution verifies the explicit CLI `--current-terminal-id` first, then `HC_TERMINAL_ID`; without either, only a successful `hc get --json` live-terminal record is accepted. Invalid identities or ambiguous discovery fail rather than selecting another owner.
   - Explicit ownership uses `hc run --parent <terminal>` and child/descendant listing follows that terminal relationship.
   - One-shot work still returns output directly and exits; omitted parent records no owner but does not detach the short-lived OS process.
   - Ownership label keys `parentId` and `subagent.parentId` are reserved.

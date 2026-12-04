@@ -56,6 +56,12 @@ function harness(options = {}) {
    if (command === 'herdr-app' && args[1] === 'space.new') data = JSON.stringify({space:'space-1',tab:'bootstrap-tab',terminal:'bootstrap'});
    if (command === 'herdr-app' && args[0] === 'ls') data = JSON.stringify({ spaces: options.spaces && !presented && !createdSpace ? options.spaces : options.noSpace && !createdSpace ? [] : [{ id:'space-1',folder:options.spaceFolder ?? process.cwd(),tabs: [{id:'bootstrap-tab',terminals: options.visible ? options.visible.map(id=>({terminal:id,pane:'pane-'+id})) : presented ? [{ terminal: 'new-agent', pane: 'pane-1' }] : [] }] }] });
    if (command === 'herdr-app' && options.appMissing) data = JSON.stringify({error:'window unavailable'});
+   if (args[0] === 'get' && options.getResult && !readyAgents.has(args.at(-1)) && !records.some(r => r.address === args.at(-1))) {
+    const result = options.getResult(args);
+    if (result.error) { p.emit('error', new Error(result.error)); return; }
+    p.stdout.emit('data', result.stdout ?? ''); p.stderr.emit('data', result.stderr ?? '');
+    p.emit('close', result.exitCode ?? 0, result.signal ?? null); return;
+   }
    p.stdout.emit('data', data); p.emit('close', command === 'herdr-app' && options.appMissing ? 1 : 0, null);
   });
   return p;
@@ -63,7 +69,7 @@ function harness(options = {}) {
  const load = (file, core) => {
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8').replaceAll('import.meta.url', JSON.stringify(require('node:url').pathToFileURL(require('node:path').resolve(file)).href)), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const exports = {};
-  vm.runInNewContext(code, { exports, process, Buffer, URL, console, setTimeout: (fn) => setTimeout(fn, 0), require(id) {
+  vm.runInNewContext(code, { exports, process: { ...process, env: { ...process.env, HC_TERMINAL_ID: undefined, ...options.env } }, Buffer, URL, console, setTimeout: (fn) => setTimeout(fn, 0), require(id) {
    if (id === 'node:child_process') return { spawn, spawnSync() { return { status: 1, error: new Error('pwsh not found'), stdout: '', stderr: '' }; } };
    if (id === '@earendil-works/pi-coding-agent') return { truncateHead: content => ({ content, truncated: false }) };
    if (id === 'typebox') return { Type: new Proxy({}, { get: () => (...args) => args }) };
@@ -89,7 +95,7 @@ function harness(options = {}) {
  const init = load('subagent/init.ts');
  const station = { ...load('subagent/station.ts'), async withStationLock(_cwd, run) { return await run(); } };
  const core = load('subagent/subagent-core.ts');
- const extension = load('subagent/.pi/extensions/subagent/index.ts', { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
+ const extension = load('subagent/.pi/extensions/subagent/index.ts', options.realResolver ? core : { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
  extension.default({ registerTool(t) { tools[t.name] = t; } });
  const cli = load('subagent/launch.ts', core);
  return { calls, tools, core, station, prompts, cli, invocations };
@@ -105,6 +111,61 @@ for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch 
  assert.equal(label.some(a => a.startsWith('subagent.parentId=')), parent !== undefined);
  assert.equal(result.details.keep, true);
  assert.equal(result.details.state, 'running');
+});
+for (const cli of [false, true]) checkpoint('launch', `real self resolver reaches launch owner (cli=${cli})`, async () => {
+ const h = harness({ realResolver:true, env:{HC_TERMINAL_ID:'t58'}, getResult: args => ({stdout:JSON.stringify({address:args.at(-1),state:'live'})}) });
+ const params = {keep:true,name:'identity-worker',prompt:'Wait.',parent:'self', ...(cli ? {currentTerminalId:'t60'} : {})};
+ const result = cli ? await h.cli.launchSubagent(params) : await launch(h, params);
+ const expected = cli ? 't60' : 't58';
+ const run = h.calls.find(a => a[0] === 'run');
+ assert.equal(run[run.indexOf('--parent') + 1], expected);
+ assert.equal(cli ? result.parentId : result.details.parentId, expected);
+ assert.ok(h.calls.some(a => a[0] === 'get' && a.at(-1) === expected));
+ assert.ok(!h.calls.some(a => a[0] === 'get' && a.length === 2));
+});
+for (const cli of [false, true]) checkpoint('launch', `ambiguous self fails before launch (cli=${cli})`, async () => {
+ const h = harness({realResolver:true,getResult:() => ({exitCode:7,stderr:JSON.stringify({error:{kind:'needs_target',message:'which terminal? t49, t58'}})})});
+ const params = {keep:true,name:'identity-worker',prompt:'Wait.',parent:'self'};
+ await assert.rejects(cli ? h.cli.launchSubagent(params) : launch(h,params), /Unable to resolve current terminal address.*needs_target/);
+ assert.ok(!h.calls.some(a => a[0] === 'run'));
+});
+checkpoint('launch', 'caller resolution accepts only confirmed live identity', async () => {
+ const success = stdout => ({stdout:JSON.stringify(stdout)});
+ const cases = [
+  [{},success({address:'t58',state:'live'}),undefined,'t58'],
+  [{HC_TERMINAL_ID:' t58 '},success({address:'t58',state:'live'}),undefined,'t58'],
+  [{HC_TERMINAL_ID:'t49'},success({address:'t58',state:'live'}),'t58','t58'],
+ ];
+ for (const [env,result,explicit,expected] of cases) {
+  const h = harness({env,getResult:() => result});
+  assert.equal(await h.core.resolveCurrentTerminalAddress(explicit),expected);
+ }
+ for (const [env,result,explicit] of [
+  [{HC_TERMINAL_ID:''},success({address:'t49',state:'live'})],
+  [{HC_TERMINAL_ID:'t58'},success({address:'t49',state:'live'})],
+  [{HC_TERMINAL_ID:'t58'},success({address:'t58',state:'finished'})],
+  [{HC_TERMINAL_ID:'t58'},success({address:'t58'})],
+  [{},success({address:''})],
+  [{},success({address:58,state:'live'})],
+  [{},success(null)],
+  [{},{stdout:'not JSON'}],
+  [{},{error:'spawn hc ENOENT'}],
+  [{},{exitCode:1,stdout:JSON.stringify({address:'t49',state:'live'})}],
+  [{},{stdout:JSON.stringify({address:'t49',state:'live'}),signal:'SIGTERM'}],
+  [{HC_TERMINAL_ID:'t58'},success({address:'t49',state:'live'}),''],
+  [{HC_TERMINAL_ID:'t58'},{exitCode:3,stderr:'not_found'},'missing'],
+ ]) {
+  const h = harness({env,getResult:() => result});
+  await assert.rejects(h.core.resolveCurrentTerminalAddress(explicit),/Unable to resolve current terminal address/);
+  assert.ok(h.calls.filter(a => a[0] === 'get').length <= 1, 'no fallback after invalid supplied identity');
+ }
+});
+for (const cli of [false,true]) for (const parent of [undefined,'owner']) checkpoint('launch', `peer/explicit parent bypass caller discovery (cli=${cli}, parent=${parent})`,async () => {
+ const h = harness({realResolver:true,env:{HC_TERMINAL_ID:'invalid'}});
+ const params = {keep:true,name:'identity-worker',prompt:'Wait.',parent};
+ const result = cli ? await h.cli.launchSubagent(params) : await launch(h,params);
+ assert.equal(cli ? result.parentId : result.details.parentId,parent);
+ assert.ok(!h.calls.some(a => a[0] === 'get' && (a.length === 2 || a.at(-1) === 'invalid')));
 });
 checkpoint('launch', 'env command reports status and defaults without revealing values', async () => {
  const { tools } = harness();

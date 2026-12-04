@@ -213,20 +213,27 @@ export async function resolveTerminalRecord(id: string): Promise<TerminalRecord>
 	}
 }
 
-export async function resolveCurrentTerminalAddress(): Promise<string> {
-	const result = await runHc(["get", "--json"]);
-	const combined = `${result.stdout}\n${result.stderr}`;
-	const match = combined.match(/which terminal\?\s*([A-Za-z0-9_-]+)/i);
-	if (match?.[1]) return match[1];
-	if (result.exitCode === 0) {
-		try {
-			const parsed = JSON.parse(result.stdout) as { address?: string };
-			if (parsed.address) return parsed.address;
-		} catch {
-			// ignore
-		}
+export async function resolveCurrentTerminalAddress(currentTerminalId?: string): Promise<string> {
+	// Caller identity is not a terminal name/prefix or a list of candidate owners.
+	// A supplied identity must validate; never fall back to another terminal.
+	const identity = currentTerminalId ?? process.env.HC_TERMINAL_ID;
+	const target = identity?.trim();
+	const help = "Pass an explicit parent terminal address, or provide a valid HC_TERMINAL_ID (CLI: --current-terminal-id).";
+	if (identity !== undefined && !target) throw new Error(`Unable to resolve current terminal address: blank caller identity. ${help}`);
+	const result = await runHc(["get", "--json", ...(target ? [target] : [])]).catch((error) => {
+		throw new Error(`Unable to resolve current terminal address: ${String(error)}. ${help}`);
+	});
+	if (result.exitCode !== 0 || result.signal) {
+		throw new Error(`Unable to resolve current terminal address: ${(result.stderr || result.stdout).trim() || `hc get exited ${result.exitCode}`}. ${help}`);
 	}
-	throw new Error(combined.trim() || "Unable to resolve current terminal address.");
+	let record: TerminalRecord;
+	try { record = JSON.parse(result.stdout); }
+	catch { throw new Error(`Unable to resolve current terminal address: hc get returned invalid JSON. ${help}`); }
+	if (!record || typeof record.address !== "string" || !record.address.trim() || record.state !== "live"
+		|| (target && record.address !== target)) {
+		throw new Error(`Unable to resolve current terminal address: hc get did not confirm the live caller${target ? ` ${target}` : ""}. ${help}`);
+	}
+	return record.address;
 }
 
 async function labelTerminal(address: string, labels: Record<string, string>): Promise<void> {
