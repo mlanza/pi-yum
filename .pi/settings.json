@@ -9,7 +9,6 @@
     }
   ],
   "extensions": [
-    "../file-watcher.js",
-    "../tldr.ts"
+    "../file-watcher.js"
   ]
 }
