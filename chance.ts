@@ -13,6 +13,8 @@ type DiceDetails = {
 const flipCoinTool: ToolDefinition<{}, CoinDetails> = {
   name: "flip_coin",
   label: "Flip coin",
+  defaultActive: false,
+  exposure: "deferred",
   description: "Flip a fair coin and report heads or tails.",
   promptSnippet: "Flip a coin and return heads or tails.",
   parameters: Type.Object({}),
@@ -34,6 +36,8 @@ const flipCoinTool: ToolDefinition<{}, CoinDetails> = {
 const rollDiceTool: ToolDefinition<DiceParams, DiceDetails> = {
   name: "roll_dice",
   label: "Roll dice",
+  defaultActive: false,
+  exposure: "deferred",
   description:
     "Roll dice. Supply an array of side counts (e.g., [6,20,8]) to roll multiple dice and get the individual rolls plus grouped totals.",
   promptSnippet: "Roll dice (e.g., /roll_dice [6,20]).",

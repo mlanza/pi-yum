@@ -10,6 +10,8 @@ export default function (pi) {
     name: "clipboard_write",
     label: "Clipboard Write",
     description: "Write text to the system clipboard",
+    defaultActive: false,
+    exposure: "deferred",
     promptSnippet: "Write text to the system clipboard",
     promptGuidelines: [
       "Use clipboard_write when copying text to the user's clipboard."

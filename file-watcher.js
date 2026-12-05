@@ -7,6 +7,7 @@ const CHECKOUTS = new Set();
 
 const ALL_OPS = ['add', 'mod', 'del'];
 const TOOL_NAME = 'watch_files';
+const HELPER_TOOL_NAMES = ['unwatch_files', 'checkout', 'checkin', 'watch_status'];
 const MESSAGE_TYPE = 'watch-files';
 const DEFAULT_REACTION_DELAY = 0;
 const DEFAULT_SETTLE_DELAY = 0;
@@ -175,6 +176,16 @@ function listCheckoutEntries() {
 	}).sort();
 }
 
+function syncWatcherToolLoadout() {
+	if (!pi?.setActiveTools || !pi?.getActiveTools) return;
+	const active = pi.getActiveTools();
+	const base = active.filter((name) => !HELPER_TOOL_NAMES.includes(name));
+	const shouldActivateHelpers = WATCHES.size > 0;
+	const next = shouldActivateHelpers ? [...base, ...HELPER_TOOL_NAMES.filter((name) => !base.includes(name))] : base;
+	const changed = next.length !== active.length || next.some((name, index) => name !== active[index]);
+	if (changed) pi.setActiveTools(next);
+}
+
 function cleanupWatch(state, reason = 'stopped') {
 	if (!state || state.closed) return false;
 	state.closed = true;
@@ -190,6 +201,7 @@ function cleanupWatch(state, reason = 'stopped') {
 	state.knownFiles.clear();
 	WATCHES.delete(state.id);
 	state.lastClosedReason = reason;
+	syncWatcherToolLoadout();
 	return true;
 }
 
@@ -541,6 +553,7 @@ function startWatch(params) {
 	};
 
 	WATCHES.set(id, state);
+	syncWatcherToolLoadout();
 	ensureWatcherForDir(state, dirAbs);
 
 	return {
@@ -572,6 +585,8 @@ export default function fileWatcherExtension(api) {
 		name: TOOL_NAME,
 		label: 'Watch Files',
 		description: 'Watch a directory and wake up after file adds, modifications, or deletions that survive ignore rules and checkout suppression.',
+		defaultActive: false,
+		exposure: "deferred",
 		promptSnippet: 'Use watch_files to watch a directory, then use checkout before you write so you do not ping yourself.',
 		promptGuidelines: [
 			'Dir may be relative, including . and ..',
@@ -645,6 +660,8 @@ export default function fileWatcherExtension(api) {
 		name: 'unwatch_files',
 		label: 'Unwatch',
 		description: 'Stop a watch by its 5-character watch id.',
+		defaultActive: false,
+		exposure: "direct",
 		parameters: {
 			type: 'object',
 			properties: {
@@ -669,6 +686,8 @@ export default function fileWatcherExtension(api) {
 		name: 'checkout',
 		label: 'Checkout',
 		description: 'Temporarily suppress your own writes so watch_files does not ping you. This adds the path to the global checkout ignore list.',
+		defaultActive: false,
+		exposure: "direct",
 		promptSnippet: 'Use checkout before writing to a file while watch_files is active so you do not wake yourself.',
 		parameters: {
 			type: 'object',
@@ -696,6 +715,8 @@ export default function fileWatcherExtension(api) {
 		name: 'checkin',
 		label: 'Checkin',
 		description: 'Remove a path from the global checkout ignore list after you are done writing.',
+		defaultActive: false,
+		exposure: "direct",
 		parameters: {
 			type: 'object',
 			properties: {
@@ -718,6 +739,8 @@ export default function fileWatcherExtension(api) {
 		name: 'watch_status',
 		label: 'Watch Status',
 		description: 'Show active watches, queued events, and the current global checkout ignore list. Expired watches are cleaned up first.',
+		defaultActive: false,
+		exposure: "direct",
 		parameters: {
 			type: 'object',
 			properties: {},
