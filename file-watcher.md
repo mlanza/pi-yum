@@ -27,7 +27,8 @@ Parameters:
 - `dir` — directory to watch; may be relative (`.`, `..`, `src`)
 - `ignore` — gitignore-style patterns supplied directly
 - `ops` — which events wake the watch: `add`, `mod`, `del`
-- `reaction_delay` — quiet time in seconds before queued events are drained
+- `reaction_delay` — time in seconds before the watch starts reacting after the first matching file event; `0` means immediate
+- `settle_delay` — maximum time in seconds to wait for quiet after reaction starts; quiet earlier fires sooner, otherwise the watch fires when the timer expires; `0` means immediate
 - `reminder` — optional note included with the wake-up message
 - `limit` — number of wake-ups; `null` means unlimited
 - `expire` — optional expiration:
@@ -67,7 +68,8 @@ watch_files({
   dir: ".",
   ignore: ["dist/", "*.log"],
   ops: ["add", "mod", "del"],
-  reaction_delay: 5,
+  reaction_delay: 2,
+  settle_delay: 5,
   limit: null,
   reminder: "Review generated files before continuing."
 })

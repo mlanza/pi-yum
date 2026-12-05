@@ -8,7 +8,8 @@ const CHECKOUTS = new Set();
 const ALL_OPS = ['add', 'mod', 'del'];
 const TOOL_NAME = 'watch_files';
 const MESSAGE_TYPE = 'watch-files';
-const DEFAULT_REACTION_DELAY = 5;
+const DEFAULT_REACTION_DELAY = 0;
+const DEFAULT_SETTLE_DELAY = 0;
 
 function toPosix(p) {
 	return String(p).split(path.sep).join('/');
@@ -177,10 +178,7 @@ function listCheckoutEntries() {
 function cleanupWatch(state, reason = 'stopped') {
 	if (!state || state.closed) return false;
 	state.closed = true;
-	if (state.flushTimer) {
-		clearTimeout(state.flushTimer);
-		state.flushTimer = null;
-	}
+	clearAllTimers(state);
 	for (const watcher of state.watchers.values()) {
 		try {
 			watcher.close();
@@ -207,6 +205,61 @@ function cleanupExpiredWatches() {
 		cleanupWatch(state, 'expired');
 	}
 	return expired.map((state) => state.id);
+}
+
+function clearReactionTimer(state) {
+	if (state.reactionTimer != null) {
+		clearTimeout(state.reactionTimer);
+		state.reactionTimer = null;
+	}
+}
+
+function clearSettleTimers(state) {
+	if (state.settleQuietTimer != null) {
+		clearTimeout(state.settleQuietTimer);
+		state.settleQuietTimer = null;
+	}
+	if (state.settleDeadlineTimer != null) {
+		clearTimeout(state.settleDeadlineTimer);
+		state.settleDeadlineTimer = null;
+	}
+}
+
+function clearAllTimers(state) {
+	clearReactionTimer(state);
+	clearSettleTimers(state);
+}
+
+function beginSettling(state) {
+	if (state.closed) return;
+	clearReactionTimer(state);
+	state.settling = true;
+	clearSettleTimers(state);
+	if (state.settleDelayMs <= 0) {
+		flushQueue(state);
+		return;
+	}
+	state.settleQuietTimer = setTimeout(() => flushQueue(state), state.settleDelayMs);
+	state.settleDeadlineTimer = setTimeout(() => flushQueue(state), state.settleDelayMs);
+}
+
+function armReaction(state) {
+	if (state.closed || state.reactionTimer != null || state.settling) return;
+	if (state.reactionDelayMs <= 0) {
+		beginSettling(state);
+		return;
+	}
+	state.reactionTimer = setTimeout(() => beginSettling(state), state.reactionDelayMs);
+}
+
+function scheduleQuietWait(state) {
+	if (state.closed || !state.settling) return;
+	if (state.settleDelayMs <= 0) {
+		flushQueue(state);
+		return;
+	}
+	if (state.settleQuietTimer != null) clearTimeout(state.settleQuietTimer);
+	state.settleQuietTimer = setTimeout(() => flushQueue(state), state.settleDelayMs);
 }
 
 function ensureDirExists(dirAbs) {
@@ -286,8 +339,11 @@ function classifyFileEvent(state, absPath, eventType, existedBefore) {
 
 function queueEvent(state, event) {
 	state.queue.set(event.path, event);
-	if (state.flushTimer) clearTimeout(state.flushTimer);
-	state.flushTimer = setTimeout(() => flushQueue(state), state.reactionDelayMs);
+	if (!state.settling) {
+		armReaction(state);
+		return;
+	}
+	scheduleQuietWait(state);
 }
 
 function formatFlushMessage(state, events) {
@@ -305,7 +361,8 @@ function formatFlushMessage(state, events) {
 
 function flushQueue(state) {
 	if (state.closed) return;
-	state.flushTimer = null;
+	clearAllTimers(state);
+	state.settling = false;
 	cleanupExpiredWatches();
 	if (state.closed) return;
 	if (state.queue.size === 0) return;
@@ -407,6 +464,7 @@ function activeWatchSummary(state) {
 		dirAbs: state.dirAbs,
 		ops: [...state.ops],
 		reaction_delay: state.reactionDelayMs / 1000,
+		settle_delay: state.settleDelayMs / 1000,
 		reminder: state.reminder || null,
 		limit: state.limitRemaining,
 		expire: state.expireAt != null ? formatIsoTime(state.expireAt) : null,
@@ -445,6 +503,9 @@ function startWatch(params) {
 	const reactionDelayValue = Number(params.reaction_delay ?? DEFAULT_REACTION_DELAY);
 	const reactionDelaySeconds = Number.isFinite(reactionDelayValue) && reactionDelayValue >= 0 ? reactionDelayValue : DEFAULT_REACTION_DELAY;
 	const reactionDelayMs = Math.floor(reactionDelaySeconds * 1000);
+	const settleDelayValue = Number(params.settle_delay ?? DEFAULT_SETTLE_DELAY);
+	const settleDelaySeconds = Number.isFinite(settleDelayValue) && settleDelayValue >= 0 ? settleDelayValue : DEFAULT_SETTLE_DELAY;
+	const settleDelayMs = Math.floor(settleDelaySeconds * 1000);
 
 	const expireAt = parseExpireAt(params.expire);
 	if (Number.isNaN(expireAt)) {
@@ -464,11 +525,15 @@ function startWatch(params) {
 		ignoreRules: compileIgnoreRules(normalizeIgnoreInput(params.ignore)),
 		ops: normalizeOps(params.ops),
 		reactionDelayMs,
+		settleDelayMs,
 		reminder: typeof params.reminder === 'string' && params.reminder.trim() ? params.reminder.trim() : '',
 		limitRemaining: limit,
 		expireAt,
 		queue: new Map(),
-		flushTimer: null,
+		reactionTimer: null,
+		settleQuietTimer: null,
+		settleDeadlineTimer: null,
+		settling: false,
 		watchers: new Map(),
 		knownFiles: new Set(),
 		closed: false,
@@ -483,6 +548,7 @@ function startWatch(params) {
 		dir: dirInput,
 		dirAbs,
 		reaction_delay: reactionDelaySeconds,
+		settle_delay: settleDelaySeconds,
 		ops: [...state.ops],
 		limit: state.limitRemaining,
 		expire: state.expireAt != null ? formatIsoTime(state.expireAt) : null,
@@ -532,8 +598,14 @@ export default function fileWatcherExtension(api) {
 				reaction_delay: {
 					type: 'number',
 					minimum: 0,
-					default: 5,
-					description: 'Quiet time in seconds before queued events are drained.',
+					default: 0,
+					description: 'Time in seconds before the watch starts reacting after the first matching file event. Zero means start immediately.',
+				},
+				settle_delay: {
+					type: 'number',
+					minimum: 0,
+					default: 0,
+					description: 'Maximum time in seconds to wait for quiet after reaction starts. Quiet earlier fires sooner; otherwise the watch fires when the timer expires.',
 				},
 				reminder: { type: 'string', description: 'Optional reminder shown with the wake-up message.' },
 				limit: {
@@ -563,7 +635,7 @@ export default function fileWatcherExtension(api) {
 				return textResult(result.error, { ok: false });
 			}
 			return textResult(
-				`watch started: ${result.watchId}\ndir: ${result.dir}\nreaction_delay: ${result.reaction_delay}s\nops: ${result.ops.join(', ')}\nlimit: ${result.limit ?? 'unlimited'}\nexpire: ${result.expire ?? 'never'}`,
+				`watch started: ${result.watchId}\ndir: ${result.dir}\nreaction_delay: ${result.reaction_delay}s\nsettle_delay: ${result.settle_delay}s\nops: ${result.ops.join(', ')}\nlimit: ${result.limit ?? 'unlimited'}\nexpire: ${result.expire ?? 'never'}`,
 				{ ok: true, ...result },
 			);
 		},
