@@ -172,12 +172,20 @@ export default function (pi) {
     },
   });
 
+  pi.registerCommand("baton:enable", {
+    description: "Enable automatic baton for the remainder of this session.",
+    handler: async (_args, ctx) => {
+      pendingCommand = null;
+      idleBaton.enable(ctx);
+    },
+  });
+
   // ---- Slash command: /baton [addendum] -----------------------------------
 
   pi.registerCommand("baton", {
     description:
       "Restart the session with the last assistant response carried forward. " +
-      "Optionally append an addendum. Use --no-submit to edit first or --submit to act immediately. Use /baton:disable to disable automatic baton for this session.",
+      "Optionally append an addendum. Use --no-submit to edit first or --submit to act immediately. Use /baton:disable or /baton:enable to control automatic baton for this session.",
 
     /** @param {string} args @param {import("@earendil-works/pi-coding-agent").ExtensionCommandContext} ctx */
     handler: async (args, ctx) => {

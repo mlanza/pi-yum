@@ -98,6 +98,12 @@ test('/baton:disable does not replace session and clears pending handoff', async
   assert.equal(h.kickoff, undefined);
 });
 
+test('/baton:enable is registered', async () => {
+  const h = harness();
+  assert.ok(h.commands.has('baton:enable'));
+  await h.commands.get('baton:enable').handler('', h.ctx);
+});
+
 test('aborted run cancels pending handoff', async () => {
   const h = harness();
   await h.tool.execute('id', {}, undefined, undefined, h.ctx);

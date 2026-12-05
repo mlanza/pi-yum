@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installIdleBaton } from './baton-idle.js';
 
-function harness(flags = { 'baton-tokens': '60000' }) {
+function harness(flags = { 'baton-tokens': '60000' }, initialUsage = { tokens: 40000, percent: 4.4 }) {
   const events = new Map(), timers = new Map(), sent = [], notices = [], shortcuts = new Map(), entries = [];
-  let id = 0, raw, busy = false, editor = '';
+  let id = 0, raw, busy = false, editor = '', usage = initialUsage;
   const ctx = {
     isIdle: () => !busy, hasPendingMessages: () => false,
-    getContextUsage: () => ({ tokens: 67000, percent: 6.4 }),
+    getContextUsage: () => usage,
     sessionManager: { getSessionId: () => 'test-session', getEntries: () => entries },
     abort() { busy = false; },
     ui: { notify: text => notices.push(text), getEditorText: () => editor,
@@ -23,15 +23,16 @@ function harness(flags = { 'baton-tokens': '60000' }) {
   const emit = (name, event = {}) => events.get(name)?.(event, ctx);
   const tick = () => { const [key, timer] = timers.entries().next().value; timers.delete(key); timer.fn(); return timer.ms; };
   emit('session_start');
-  return { emit, tick, timers, sent, notices, ctx, disable: () => idleBaton.disable(ctx), raw: data => raw(data),
+  return { emit, tick, timers, sent, notices, ctx, disable: () => idleBaton.disable(ctx), enable: () => idleBaton.enable(ctx), raw: data => raw(data),
     shortcut: key => shortcuts.get(key)(ctx),
-    set busy(value) { busy = value; }, set editor(value) { editor = value; } };
+    set busy(value) { busy = value; }, set editor(value) { editor = value; }, set usage(value) { usage = value; } };
 }
 
 test('idle warning, visible completed summary, then command dispatch', () => {
   const h = harness();
   assert.equal(h.timers.size, 0);
   h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  h.usage = { tokens: 55000, percent: 55 };
   assert.equal(h.tick(), 30000);
   assert.equal(h.notices.length, 2);
   assert.equal(h.notices.at(-1), 'Passing baton in 10 seconds.  Press Esc to cancel, /baton:disable to disable.');
@@ -55,6 +56,25 @@ test('startup warning describes idle time and only configured triggers', () => {
   assert.equal(both, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 60% or > 60000 tokens.');
 });
 
+test('interrupt margin skips the idle wait and starts the warning immediately', () => {
+  const h = harness({ 'baton-percent': '60', 'baton-idle': '5' }, { percent: 55, tokens: 1000 });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 1);
+  assert.equal(h.tick(), 10000);
+  assert.equal(h.notices.at(-1), 'Passing baton in 10 seconds.  Press Esc to cancel, /baton:disable to disable.');
+});
+
+test('hard stop disables automatic baton without persisting to a new session', () => {
+  const h = harness({ 'baton-percent': '60', 'baton-idle': '5' }, { percent: 58, tokens: 1000 });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.notices.at(-1), 'Automatic baton hard stop reached; automatic baton disabled for this session.');
+  h.usage = { percent: 20, tokens: 1000 };
+  h.emit('session_shutdown'); h.emit('session_start', { reason: 'reload' });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 1);
+});
+
 test('Esc cancels countdown until human input, not extension input', () => {
   const h = harness();
   h.emit('input', { source: 'interactive' }); h.emit('agent_settled'); h.tick();
@@ -72,7 +92,10 @@ test('Esc cancels countdown until human input, not extension input', () => {
 for (const stage of ['idle', 'warning', 'summary']) test(`disable command disables automatic baton during ${stage}`, () => {
   const h = harness();
   h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
-  if (stage !== 'idle') h.tick();
+  if (stage !== 'idle') {
+    h.usage = { tokens: 55000, percent: 55 };
+    h.tick();
+  }
   if (stage === 'summary') { h.tick(); h.busy = true; }
   h.disable();
   assert.equal(h.timers.size, 0);
@@ -91,7 +114,9 @@ for (const stage of ['idle', 'warning', 'summary']) test(`disable command disabl
 
 for (const stopReason of ['aborted', 'error', 'length']) test(`no replacement after ${stopReason} summary`, () => {
   const h = harness();
-  h.emit('input', { source: 'interactive' }); h.emit('agent_settled'); h.tick(); h.tick();
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  h.usage = { tokens: 55000, percent: 55 };
+  h.tick(); h.tick();
   h.emit('message_end', { message: { role: 'assistant', stopReason, content: 'partial' } });
   h.emit('agent_settled', { aborted: stopReason === 'aborted' });
   assert.equal(h.sent.length, 1); assert.equal(h.timers.size, 0);
@@ -101,8 +126,9 @@ test('no thresholds means no watching; percent works independently', () => {
   const disabled = harness({});
   disabled.emit('input', { source: 'interactive' }); disabled.emit('agent_settled');
   assert.equal(disabled.timers.size, 0);
-  const enabled = harness({ 'baton-percent': '6', 'baton-idle': '2' });
+  const enabled = harness({ 'baton-percent': '6', 'baton-idle': '2' }, { percent: 5.0, tokens: 50000 });
   enabled.emit('input', { source: 'interactive' }); enabled.emit('agent_settled');
+  enabled.usage = { percent: 5.6, tokens: 50000 };
   assert.equal(enabled.tick(), 2000); assert.equal(enabled.notices.length, 2);
 });
 
@@ -125,9 +151,30 @@ test('disable during ordinary work does not abort it', () => {
   assert.equal(h.timers.size, 0);
 });
 
+test('/baton:enable re-enables automatic baton for the current session', () => {
+  const h = harness({ 'baton-percent': '60', 'baton-idle': '5' });
+  h.disable();
+  assert.match(h.notices.at(-1), /disabled for the remainder/);
+  h.enable();
+  assert.match(h.notices.at(-1), /enabled for the remainder/);
+  h.emit('session_shutdown'); h.emit('session_start', { reason: 'reload' });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 1);
+});
+
+test('/baton:enable does nothing when no triggers exist', () => {
+  const h = harness({});
+  h.enable();
+  assert.equal(h.notices.length, 0);
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 0);
+});
+
 test('shutdown clears timer and typing cancels warning', () => {
   const h = harness();
-  h.emit('input', { source: 'interactive' }); h.emit('agent_settled'); h.tick();
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  h.usage = { tokens: 55000, percent: 55 };
+  h.tick();
   h.raw('x'); assert.equal(h.timers.size, 0);
   h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
   h.emit('session_shutdown'); assert.equal(h.timers.size, 0);
