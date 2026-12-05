@@ -1,16 +1,26 @@
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+function candidatePackageJsonPaths(agentDir) {
+  const repoRoot = dirname(fileURLToPath(new URL("../huh/core.js", import.meta.url)));
+  return [
+    join(agentDir, "npm", "package.json"),
+    join(repoRoot, "..", ".pi", "npm", "package.json"),
+  ];
+}
 
 // Resolve Pi's installed dependency, rather than installing another speech package.
 export function resolveSpeechEntry(agentDir) {
-  const require = createRequire(join(agentDir, "npm", "package.json"));
-  let entry;
-  try {
-    entry = require.resolve("privateer-speak");
-  } catch (cause) {
-    throw new Error("huh requires the privateer-speak package. Install it with: pi install npm:privateer-speak", { cause });
+  for (const packageJsonPath of candidatePackageJsonPaths(agentDir)) {
+    const require = createRequire(packageJsonPath);
+    try {
+      return require.resolve("privateer-speak");
+    } catch {
+      // Try the next known package location.
+    }
   }
-  return entry;
+  throw new Error("huh requires the privateer-speak package. Install it with: pi install npm:privateer-speak");
 }
 
 export function lastAnswer(entries) {
