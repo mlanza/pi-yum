@@ -1,6 +1,6 @@
 # tldr
 
-A Pi extension that summarizes long assistant replies into a compact follow-up message.
+A Pi extension that renders long assistant replies in a deterministic crunched view.
 
 ## Load path
 
@@ -20,21 +20,25 @@ Restart Pi or reload the session after changing the settings.
 ## Commands
 
 ### `/tldr-limit <number|off>`
-Set the TL;DR word limit.
+Set the crunched-view word limit.
 
-- `off`, `disable`, or `disabled` turns summarizing off
+- `off`, `disable`, or `disabled` turns crunched rendering off
 - a non-negative number sets the limit
 
+### `/tldr-toggle`
+Toggle between crunched and full assistant replies.
+
 ### `/tldr-status`
-Show the current TL;DR settings.
+Show the current TLDR settings.
 
 ## Behavior
 
-- The extension watches assistant messages.
-- If a reply is longer than the configured limit, it asks the model to produce a concise summary.
-- The summary is sent back as a custom `tldr` message so it stays visually distinct.
-- On session start, any persisted TL;DR config is restored.
-- Messages of type `tldr` are removed from the model context so summaries do not recurse.
+- Long assistant replies are rendered as a crunched view by default.
+- The crunched view is deterministic: headings stay visible, paragraphs collapse to their first sentence, and fenced code blocks are preserved.
+- `ctrl+o` toggles the active reply view between crunched and full.
+- The current view state is written into session history and restored when the session reloads.
+- Short replies stay unchanged.
+- No model call is made for summarization.
 
 ## Configuration
 
@@ -45,4 +49,4 @@ Environment variables:
 
 ## Notes
 
-The extension is intentionally quiet on failure: if summarization fails, the original assistant response still passes through.
+This extension is intentionally quiet on failure: if crunched rendering cannot be computed, the original assistant response still passes through.
