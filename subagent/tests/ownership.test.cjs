@@ -100,7 +100,7 @@ function harness(options = {}) {
  const cli = load('subagent/launch.ts', core);
  return { calls, tools, core, station, prompts, cli, invocations };
 }
-for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch ownership: ${parent ?? 'peer'}`, async () => {
+for (const parent of [undefined, 'owner']) checkpoint('launch', `launch ownership: ${parent ?? 'peer'}`, async () => {
  const { calls, tools, prompts } = harness();
  const result = await tools.subagent.execute('', { mode: 'interactive', name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged' } }, undefined, undefined, { cwd: process.cwd() });
  const run = calls.find(a => a[0] === 'run');
@@ -110,6 +110,7 @@ for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch 
  const label = calls.find(a => a[0] === 'label');
  assert.equal(label.some(a => a.startsWith('subagent.parentId=')), parent !== undefined);
  assert.equal(result.details.keep, true);
+ assert.equal(result.details.callerTid, 'owner');
  assert.equal(result.details.state, 'running');
  if (parent !== undefined) {
   assert.match(prompts[0].text, /Parent terminal: owner/);
@@ -118,24 +119,23 @@ for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch 
   assert.match(prompts[0].text, /terminal address is not a Pi session ID/);
  }
 });
-for (const cli of [false, true]) checkpoint('launch', `real self resolver reaches launch owner (cli=${cli})`, async () => {
+for (const cli of [false, true]) checkpoint('launch', `explicit parent reaches launch owner and callerTid is reported (cli=${cli})`, async () => {
  const h = harness({ realResolver:true, env:{HC_TERMINAL_ID:'t58'}, getResult: args => ({stdout:JSON.stringify({address:args.at(-1),state:'live'})}) });
- const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent:'self', ...(cli ? {currentTerminalId:'t60'} : {})};
+ const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent:'owner', ...(cli ? {currentTerminalId:'t60'} : {})};
  const result = cli ? await h.cli.launchSubagent(params) : await launch(h, params);
- const expected = cli ? 't60' : 't58';
+ const expectedCaller = cli ? 't60' : 't58';
  const run = h.calls.find(a => a[0] === 'run');
- assert.equal(run[run.indexOf('--parent') + 1], expected);
- assert.equal(cli ? result.parentId : result.details.parentId, expected);
- assert.ok(h.calls.some(a => a[0] === 'get' && a.at(-1) === expected));
- assert.ok(!h.calls.some(a => a[0] === 'get' && a.length === 2));
- assert.ok(h.prompts[0].text.includes(`Parent terminal: ${expected}`));
+ assert.equal(run[run.indexOf('--parent') + 1], 'owner');
+ assert.equal(cli ? result.parentId : result.details.parentId, 'owner');
+ assert.equal(cli ? result.callerTid : result.details.callerTid, expectedCaller);
+ assert.ok(h.prompts[0].text.includes('Parent terminal: owner'));
  assert.doesNotMatch(h.prompts[0].text, /Parent session:/);
  assert.match(h.prompts[0].text, /intercom's session list/);
 });
-for (const cli of [false, true]) checkpoint('launch', `ambiguous self fails before launch (cli=${cli})`, async () => {
- const h = harness({realResolver:true,getResult:() => ({exitCode:7,stderr:JSON.stringify({error:{kind:'needs_target',message:'which terminal? t49, t58'}})})});
+for (const cli of [false, true]) checkpoint('launch', `parent self is rejected before launch (cli=${cli})`, async () => {
+ const h = harness({realResolver:true});
  const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent:'self'};
- await assert.rejects(cli ? h.cli.launchSubagent(params) : launch(h,params), /Unable to resolve current terminal address.*needs_target/);
+ await assert.rejects(cli ? h.cli.launchSubagent(params) : launch(h,params), /parent 'self' is no longer supported/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('launch', 'caller resolution accepts only confirmed live identity', async () => {
@@ -169,12 +169,13 @@ checkpoint('launch', 'caller resolution accepts only confirmed live identity', a
   assert.ok(h.calls.filter(a => a[0] === 'get').length <= 1, 'no fallback after invalid supplied identity');
  }
 });
-for (const cli of [false,true]) for (const parent of [undefined,'owner']) checkpoint('launch', `peer/explicit parent bypass caller discovery (cli=${cli}, parent=${parent})`,async () => {
+for (const cli of [false,true]) for (const parent of [undefined,'owner']) checkpoint('launch', `unresolvable caller never blocks launch (cli=${cli}, parent=${parent})`,async () => {
  const h = harness({realResolver:true,env:{HC_TERMINAL_ID:'invalid'}});
  const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent};
  const result = cli ? await h.cli.launchSubagent(params) : await launch(h,params);
  assert.equal(cli ? result.parentId : result.details.parentId,parent);
- assert.ok(!h.calls.some(a => a[0] === 'get' && (a.length === 2 || a.at(-1) === 'invalid')));
+ assert.equal(cli ? result.callerTid : result.details.callerTid, undefined);
+ assert.ok(h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('launch', 'env command reports status and defaults without revealing values', async () => {
  const { tools } = harness();

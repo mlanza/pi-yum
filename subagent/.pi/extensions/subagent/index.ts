@@ -684,7 +684,7 @@ export default function (pi: ExtensionAPI) {
 		description: "Launch an independent peer by default, or an owned child with an explicit parent, in Herdr App.",
 		promptSnippet: "Launch a delegated Subagent for a one-shot (batch) or interactive task.",
 		promptGuidelines: [
-			"Omit subagent parent for an independent peer; use parent=\"self\" for an owned child.",
+			"Omit subagent parent for an independent peer; pass your own terminal tid explicitly for an owned child.",
 			"Use subagent with mode=\"batch\" for disposable one-shot work that returns output.",
 			"Use subagent with mode=\"interactive\" (the default) when the work must remain inspectable in Herdr App and coordinate over pi-intercom.",
 			"Use subagent_agent with self=true to identify your own session before using interrupt, kill, or rm.",
@@ -692,7 +692,7 @@ export default function (pi: ExtensionAPI) {
 			"Use subagent to run work in Herdr App, not the herdr CLI/TUI.",
 		],
 		parameters: Type.Object({
-			parent: Type.Optional(Type.String({ description: "Owner: self or a Herdr terminal address/name (not a Pi session ID). Omit for an unowned peer." })),
+			parent: Type.Optional(Type.String({ description: "Owner Herdr terminal address/name (not a Pi session ID). Omit for an unowned peer." })),
 			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
 			prompt: Type.Optional(Type.String({ description: "Initial task prompt. Required when submit is true (the default); omit with submit=false for an empty standby agent." })),
@@ -723,14 +723,17 @@ export default function (pi: ExtensionAPI) {
 			if (params.submit !== false && !params.prompt?.trim()) {
 				throw new Error("subagent requires a prompt when submitting.");
 			}
+			if (params.parent !== undefined && !params.parent.trim()) throw new Error("parent must be a terminal reference; omit it for a peer.");
+			if (params.parent?.trim() === "self") throw new Error("parent 'self' is no longer supported; omit parent for a peer or pass the caller's tid explicitly, e.g. parent: 't13x'.");
 
 			const cwd = normalizeCwd(params.cwd ?? ".", ctx.cwd);
 			return await withStationLock(cwd, async () => {
 			const name = params.name?.trim() || makeDisplayName(params.prompt ?? "subagent");
-			if (params.parent !== undefined && !params.parent.trim()) throw new Error("parent must be self or a Herdr terminal reference; omit it for a peer.");
 			const parentId = params.parent === undefined ? undefined
-				: params.parent.trim() === "self" ? await resolveCurrentTerminalAddress()
 				: (await resolveTerminalRecord(params.parent.trim())).address;
+			// Best-effort caller identity for reporting: never block a launch on it.
+			let callerTid: string | undefined;
+			try { callerTid = await resolveCurrentTerminalAddress(); } catch { callerTid = undefined; }
 			const labels = { ...(params.labels ?? {}) };
 			delete labels.parentId;
 			delete labels["subagent.parentId"];
@@ -755,7 +758,7 @@ export default function (pi: ExtensionAPI) {
 				});
 
 				onUpdate?.({
-					content: [{ type: "text", text: background ? `Launched background interactive subagent ${name} at ${formatDisplayPath(cwd) ?? cwd}.` : `Launched interactive subagent ${name} in Herdr App at ${formatDisplayPath(cwd) ?? cwd}.` }],
+					content: [{ type: "text", text: background ? `Launched background interactive subagent ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}.` : `Launched interactive subagent ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) in Herdr App at ${formatDisplayPath(cwd) ?? cwd}.` }],
 					details: {
 						id: name,
 						name,
@@ -765,6 +768,7 @@ export default function (pi: ExtensionAPI) {
 						background,
 						visible: !background,
 						parentId,
+						callerTid,
 						cwd,
 						displayCwd: formatDisplayPath(cwd),
 						sessionId: result.address,
@@ -780,7 +784,7 @@ export default function (pi: ExtensionAPI) {
 				});
 
 				return {
-					content: [{ type: "text", text: background ? `Background interactive subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` : `Interactive subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` }],
+					content: [{ type: "text", text: background ? `Background interactive subagent launched: ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}` : `Interactive subagent launched: ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}` }],
 					details: {
 						id: name,
 						name,
@@ -790,6 +794,7 @@ export default function (pi: ExtensionAPI) {
 						background,
 						visible: !background,
 						parentId,
+						callerTid,
 						cwd,
 						displayCwd: formatDisplayPath(cwd),
 						sessionId: result.address,
@@ -835,6 +840,7 @@ export default function (pi: ExtensionAPI) {
 					visible: !params.background,
 					background: params.background ?? false,
 					parentId,
+					callerTid,
 					cwd,
 					displayCwd: formatDisplayPath(cwd),
 					labels,

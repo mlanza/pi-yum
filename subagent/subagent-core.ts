@@ -218,7 +218,7 @@ export async function resolveCurrentTerminalAddress(currentTerminalId?: string):
 	// A supplied identity must validate; never fall back to another terminal.
 	const identity = currentTerminalId ?? process.env.HC_TERMINAL_ID;
 	const target = identity?.trim();
-	const help = "Pass an explicit parent terminal address, or provide a valid HC_TERMINAL_ID (CLI: --tid).";
+	const help = "Pass an explicit parent terminal address, or launch from within the caller terminal so HC_TERMINAL_ID or hc inference can resolve it.";
 	if (identity !== undefined && !target) throw new Error(`Unable to resolve current terminal address: blank caller identity. ${help}`);
 	const result = await runHc(["get", "--json", ...(target ? [target] : [])]).catch((error) => {
 		throw new Error(`Unable to resolve current terminal address: ${String(error)}. ${help}`);

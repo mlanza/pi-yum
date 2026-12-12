@@ -42,7 +42,7 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
 #### Parameters
 - `parent?: string`
   - Omit for an unowned peer. Interactive mode uses `hc run --no-parent`, without ownership labels or parent-reporting instructions.
-  - Use `"self"` for an owned child of the current Herdr terminal, or supply a Herdr terminal address/name; Pi session IDs are not terminal addresses. Caller resolution verifies the explicit CLI `--tid` first, then `HC_TERMINAL_ID`; without either, only a successful `hc get --json` live-terminal record is accepted. Invalid identities or ambiguous discovery fail rather than selecting another owner.
+  - Supply the owner's Herdr terminal address/name explicitly for an owned child; Pi session IDs are not terminal addresses. `"self"` is not accepted. The caller's own tid is resolved best-effort internally (`HC_TERMINAL_ID`, then `hc` inference) and reported as `callerTid` on every launch result; if it cannot be resolved, `callerTid` is absent and the launch still succeeds.
   - Explicit ownership uses `hc run --parent <terminal>` and child/descendant listing follows that terminal relationship.
   - One-shot work still returns output directly and exits; omitted parent records no owner but does not detach the short-lived OS process.
   - Ownership label keys `parentId` and `subagent.parentId` are reserved.
@@ -106,6 +106,7 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
 - `name: string`
 - `state: "running" | "idle" | "waiting" | "finished" | "failed"`
 - `keep: boolean`
+- `callerTid?: string` — best-effort caller terminal id; absent when unresolvable.
 - `background?: boolean`
 - `visible?: boolean`
 - `parentId?: string`
@@ -127,6 +128,7 @@ Returns a single subagent with extra session details so a subagent can identify 
 - `name: string`
 - `state: "running" | "idle" | "waiting" | "finished" | "failed"`
 - `keep: boolean`
+- `callerTid?: string` — best-effort caller terminal id; absent when unresolvable.
 - `background?: boolean`
 - `visible?: boolean`
 - `parentId?: string`

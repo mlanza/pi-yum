@@ -49,14 +49,17 @@ export async function launchSubagent(input: LaunchOptions) {
  const pi = resolveHarness(input.harness, input.piBinary);
  if (input.submit === false && !input.keep) throw new Error("submit=false requires interactive mode.");
  if (input.submit !== false && !input.prompt?.trim()) throw new Error("launch requires a prompt when submitting.");
- if (input.parent !== undefined && !input.parent.trim()) throw new Error("parent must be self or a terminal reference; omit it for a peer.");
+ if (input.parent !== undefined && !input.parent.trim()) throw new Error("parent must be a terminal reference; omit it for a peer.");
+ if (input.parent?.trim() === "self") throw new Error("parent 'self' is no longer supported; omit --parent for a peer or pass the caller's tid explicitly, e.g. --parent t13x.");
  if (input.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
  const cwd = normalizeCwd(input.cwd ?? process.cwd());
  const name = input.name?.trim() || `subagent-${Math.random().toString(36).slice(2, 10)}`;
  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) throw new Error("Agent name must match ^[a-z][a-z0-9_-]{0,31}$.");
- const parentId = input.parent === undefined ? undefined : input.parent.trim() === "self"
-  ? await resolveCurrentTerminalAddress(input.currentTerminalId)
+ const parentId = input.parent === undefined ? undefined
   : (await resolveTerminalRecord(input.parent.trim())).address;
+ // Best-effort caller identity for reporting: never block a launch on it.
+ let callerTid: string | undefined;
+ try { callerTid = await resolveCurrentTerminalAddress(input.currentTerminalId); } catch { callerTid = undefined; }
  const labels = { ...input.labels };
  for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
  return await withStationLock(cwd, async () => {
@@ -68,6 +71,7 @@ export async function launchSubagent(input: LaunchOptions) {
   const prompt = !input.prompt?.trim() ? "" : [
    `Name: ${name}`, `Working directory: ${cwd}`,
    parentId ? `Parent terminal: ${parentId}` : "Relationship: independent peer (no owner)",
+   ...(callerTid ? [`Caller terminal: ${callerTid}`] : []),
    ...(parentId ? [
     "You are a subagent: an owned child.",
     `Report results to your parent at Herdr terminal ${parentId}; ask your parent when a decision or clarification is needed.`,
@@ -120,7 +124,7 @@ child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultFil
     }
    }
    await rm(folder, { recursive: true, force: true });
-   return { id: terminalId!, name, state: input.keep ? "running" : output.exitCode === 0 && !output.signal ? "finished" : "failed", mode: input.keep ? "keep" : "print", keep: Boolean(input.keep), background: Boolean(input.background), visible: !input.background, parentId, cwd, displayCwd: formatDisplayPath(cwd), labels, launch: { command: process.env.HERDR_HC_BINARY || "hc", args }, ...output };
+   return { id: terminalId!, name, state: input.keep ? "running" : output.exitCode === 0 && !output.signal ? "finished" : "failed", mode: input.keep ? "keep" : "print", keep: Boolean(input.keep), background: Boolean(input.background), visible: !input.background, parentId, callerTid, cwd, displayCwd: formatDisplayPath(cwd), labels, launch: { command: process.env.HERDR_HC_BINARY || "hc", args }, ...output };
   } catch (error) {
    // A launched worker may still need its files; do not remove them or launch a duplicate.
    if (!terminalId) await rm(folder, { recursive: true, force: true });

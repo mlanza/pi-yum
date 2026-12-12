@@ -104,14 +104,14 @@ async function killCommand(opts: JsonOptions & { reason?: string }, id: string) 
  printTable(result);
 }
 
-async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels" | "terms" | "keep" | "init" | "dubbed" | "currentTerminalId"> & { label?: string[]; profile?: boolean; arg?: string[]; term?: string[]; mode?: "interactive" | "batch"; bootstrap?: string[]; tabname?: string[]; tid?: string }) {
+async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels" | "terms" | "keep" | "init" | "dubbed" | "currentTerminalId"> & { label?: string[]; profile?: boolean; arg?: string[]; term?: string[]; mode?: "interactive" | "batch"; bootstrap?: string[]; tabname?: string[] }) {
  const labels: Record<string, string> = {};
  for (const label of opts.label ?? []) {
   const split = label.indexOf("=");
   if (split < 1) throw new Error("--label requires key=value.");
   labels[label.slice(0, split)] = label.slice(split + 1);
  }
- const result = await launchSubagent({ ...opts, keep: opts.mode !== "batch", init: opts.bootstrap, dubbed: opts.tabname, currentTerminalId: opts.tid, args: opts.arg, terms: opts.term, labels, noProfile: opts.profile === false });
+ const result = await launchSubagent({ ...opts, keep: opts.mode !== "batch", init: opts.bootstrap, dubbed: opts.tabname, args: opts.arg, terms: opts.term, labels, noProfile: opts.profile === false });
  if (wantsJson(opts)) printJson(result);
  else printTable(result);
  if (result.state === "failed") Deno.exitCode = 1;
@@ -153,8 +153,7 @@ command.command("launch", new Command()
  .description("Launch an independent Pi peer by default, or an owned child with --parent. Batch launches wait for completion and return output; interactive (the default) leaves the agent available for follow-up.")
  .type("thinkingLevel", new EnumType(THINKING_LEVELS))
  .type("launchMode", new EnumType(["interactive", "batch"] as const))
- .option("--parent <id:string>", "Owner terminal address/name, or self; omitted means independent peer.")
- .option("--tid <id:string>", "Explicit caller terminal for --parent self.")
+ .option("--parent <id:string>", "Owner terminal address/name; omitted means independent peer.")
  .option("--name <name:string>", "Stable agent name; generated when omitted.")
  .option("--cwd <path:string>", "Child working directory; defaults to the current directory.")
  .option("--prompt <text:string>", "Initial task; required when --submit is true (the default). Omit with --submit false in interactive mode for standby.")
@@ -173,7 +172,7 @@ command.command("launch", new Command()
  .option("--label <label:string>", "Bookkeeping key=value; repeat for multiple labels.", { collect: true })
  .option("--pi-binary <path:string>", "Pi executable; defaults to SUBAGENT_PI_BINARY or pi on PATH.")
  .example("One-shot review", "subagent launch --mode batch --prompt 'Review the changes' --format json")
- .example("Owned persistent worker", "subagent launch --parent self --name reviewer --prompt 'Review the changes'")
+ .example("Owned persistent worker", "subagent launch --parent t13x --name reviewer --prompt 'Review the changes'")
  .example("Stage a prompt", "subagent launch --submit false --prompt 'Wait for approval'")
  .example("Empty standby agent", "subagent launch --submit false")
  .action(launchCommand));
