@@ -74,8 +74,17 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - `true`: leave no shell open after Pi exits. With `init`, run setup in the same shell first, then replace it with Pi on POSIX or invoke Pi and exit with its status on PowerShell. Without init, invoke the harness directly.
   - Direct invocation opts out of shell-side startup gating; Herdr presentation and Pi startup acknowledgment still occur.
   - CLI: `--dissolve`.
+- `model?: string`
+  - Model pattern or ID for the Pi harness (e.g., `"opencode-go/claude-haiku-5-5"` or `"gemini-4-argon"`). Blank values are rejected.
+  - CLI: `--model <pattern>`.
+- `thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"`
+  - Thinking effort level for the Pi harness.
+  - CLI: `--thinking <level>`.
+- `terms?: string[]`
+  - Notebook term names to preload via `nt` bootstrap (`--terms <jsonArray>`). Omitted or empty arrays add nothing; blank term entries are rejected.
+  - CLI: repeat `--term <name>`, e.g. `--term What --term "Two words"`.
 - `args?: string[]`
-  - Extra harness argv elements, in order. Not shell init; each string remains one argument through shell and direct launches, keep and print modes. Empty strings are allowed; omitted/empty arrays add nothing.
+  - Extra harness argv elements, in order, appended after synthesized `--model`, `--thinking`, and `--terms` flags. Not shell init; each string remains one argument through shell and direct launches, keep and print modes. Empty strings are allowed; omitted/empty arrays add nothing.
   - Example: `args: ['--terms', '["What","Not"]']`.
   - CLI: repeat `--arg <value>`. Use `--arg=--terms` for flag-like values. PowerShell example: `subagent launch --keep --prompt 'Wait.' --harness nt --arg=--terms --arg='["What","Not"]'` (the harness must remain Pi-compatible).
 - `harness?: string`
@@ -355,3 +364,12 @@ That means the extension needs a control surface for:
 The refined requirement is:
 
 > Build a Pi extension for subagent orchestration in **Herdr App**, with two launch modes: one-shot `-p`, or long-lived `--keep` with pi-intercom, so subagents remain inspectable after they finish.
+
+## TODOs
+
+- DONE [#A] Spec and validate `model`, `thinking`, and `terms` flag construction for the Pi harness in [`launch.ts`](launch.ts) and [`index.ts`](.pi/extensions/subagent/index.ts) #S
+- DONE [#A] Wire `--model`, `--thinking`, and repeatable `--term` into CLI [`subagent.ts`](subagent.ts) and tool schema in [`index.ts`](.pi/extensions/subagent/index.ts) #S
+- DONE [#B] Add unit tests covering `model`, `thinking`, and `terms` across keep, print, init, and dissolve launch paths #S
+- DONE [#B] Promote `model`, `thinking`, and `terms` from Proposed to the `subagent` tool parameters spec in [`SUBAGENTS.md`](SUBAGENTS.md) #XS
+- DONE [#C] Add first-class `model`, `thinking`, and `terms` launch options to `subagent` tool and CLI #M #Elephant
+

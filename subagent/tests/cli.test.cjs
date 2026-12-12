@@ -27,10 +27,15 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
    assert.match(plain,/messages/);
    assert.doesNotMatch(plain,/--parent/);
   }
+  if(command==='launch') {
+   assert.match(plain,/--model/);
+   assert.match(plain,/--thinking/);
+   assert.match(plain,/--term/);
+  }
  });
 }
 for (const args of [
- ['launch'], ['launch','--keep','--max','0'], ['launch','--submit','false','--prompt','test'], ['launch','--keep','--name','bad name'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
+ ['launch'], ['launch','--keep','--max','0'], ['launch','--submit','false','--prompt','test'], ['launch','--keep','--name','bad name'], ['launch','--keep','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
  ['session','t1'], ['session','t1','--head','nope'], ['session','t1','--head','1.5'],
  ['session','t1','--head','-1'], ['session','t1','--tail','-1'],
  ['session','t1','--tail','1','--format','bogus'],

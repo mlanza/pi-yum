@@ -7,13 +7,13 @@ import { normalizeCwd } from "./paths.ts";
 import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "./station.ts";
 import { resolveCurrentTerminalAddress, resolveTerminalRecord, formatDisplayPath } from "./subagent-core.ts";
 import { prependDubbed, withInit } from "./init.ts";
-import { resolveHarness, validateShellOptions } from "./harness.ts";
+import { buildHarnessArgs, resolveHarness, type ThinkingLevel, validateShellOptions } from "./harness.ts";
 import { waitForStartupAck } from "./startup-ack.ts";
 
 export type LaunchOptions = {
  max?: number; parent?: string; name?: string; cwd?: string; prompt?: string;
  submit?: boolean; keep?: boolean; background?: boolean; labels?: Record<string, string>;
- piBinary?: string; harness?: string; args?: string[]; dissolve?: boolean; currentTerminalId?: string; init?: string[]; dubbed?: string[]; noProfile?: boolean;
+ piBinary?: string; harness?: string; model?: string; thinking?: ThinkingLevel; terms?: string[]; args?: string[]; dissolve?: boolean; currentTerminalId?: string; init?: string[]; dubbed?: string[]; noProfile?: boolean;
 };
 
 async function hc(args: string[], cwd: string) {
@@ -43,7 +43,7 @@ async function waitForPiReady(address: string, cwd: string): Promise<void> {
 }
 
 export async function launchSubagent(input: LaunchOptions) {
- input = { ...input, init: prependDubbed(input.init, input.dubbed) };
+ input = { ...input, init: prependDubbed(input.init, input.dubbed), args: buildHarnessArgs(input) };
  const readySend = Boolean(input.keep && input.submit !== false);
  validateShellOptions(input.dissolve, input.init);
  const pi = resolveHarness(input.harness, input.piBinary);

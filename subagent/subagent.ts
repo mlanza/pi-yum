@@ -4,6 +4,7 @@ import { Command, EnumType } from "jsr:@cliffy/command@1.2.1";
 import { Table } from "jsr:@cliffy/table@1.0.0";
 import { agentSubagent, sweepSubagents, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
 import { subagentEnvRows } from "./env.ts";
+import { THINKING_LEVELS, type ThinkingLevel } from "./harness.ts";
 
 import { launchSubagent, type LaunchOptions } from "./launch.ts";
 
@@ -103,14 +104,14 @@ async function killCommand(opts: JsonOptions & { reason?: string }, id: string) 
  printTable(result);
 }
 
-async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels"> & { label?: string[]; profile?: boolean }) {
+async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels" | "terms"> & { label?: string[]; profile?: boolean; arg?: string[]; term?: string[] }) {
  const labels: Record<string, string> = {};
  for (const label of opts.label ?? []) {
   const split = label.indexOf("=");
   if (split < 1) throw new Error("--label requires key=value.");
   labels[label.slice(0, split)] = label.slice(split + 1);
  }
- const result = await launchSubagent({ ...opts, args: opts.arg, labels, noProfile: opts.profile === false });
+ const result = await launchSubagent({ ...opts, args: opts.arg, terms: opts.term, labels, noProfile: opts.profile === false });
  if (wantsJson(opts)) printJson(result);
  else printTable(result);
  if (result.state === "failed") Deno.exitCode = 1;
@@ -150,12 +151,16 @@ const command = new Command()
 
 command.command("launch", new Command()
  .description("Launch an independent Pi peer by default, or an owned child with --parent. One-shot launches wait for completion; --keep leaves the agent available for follow-up.")
+ .type("thinkingLevel", new EnumType(THINKING_LEVELS))
  .option("--max <count:integer>", "Maximum active agents in the target cwd.", { default: 1 })
  .option("--parent <id:string>", "Owner terminal address/name, or self; omitted means independent peer.")
  .option("--current-terminal-id <id:string>", "Explicit caller terminal for --parent self.")
  .option("--name <name:string>", "Stable agent name; generated when omitted.")
  .option("--cwd <path:string>", "Child working directory; defaults to the current directory.")
  .option("--prompt <text:string>", "Initial task; required when --submit is true (the default). Omit with --keep --submit false for standby.")
+ .option("--model <pattern:string>", "Model pattern or ID for the Pi harness (for example, provider/id or id).")
+ .option("--thinking <level:thinkingLevel>", "Thinking level for the Pi harness: off, minimal, low, medium, high, xhigh, or max.")
+ .option("--term <name:string>", "Notebook term name to preload via nt bootstrap (--terms); repeat for multiple terms.", { collect: true })
  .option("--init <command:string>", "Run after tab presentation, before Pi in the same shell; repeat for ordered commands. PowerShell on Windows, sh elsewhere. Failure stops launch; environment/cwd changes carry into Pi.", { collect: true })
  .option("--dubbed <name:string>", "Names shown on the Herdr tab; repeat for multiple names. Runs dubbed before other init commands.", { collect: true })
  .option("--dissolve", "Leave no shell open after Pi exits (default false). With init, run setup first in the same shell; otherwise launch Pi directly.")

@@ -259,15 +259,24 @@ for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launc
  const argv=keep?invocation.args.slice(invocation.args.indexOf('custom-pi')+1):invocation.args;
  assert.deepEqual(Array.from(argv.slice(0,args.length)),args);
 });
+for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launch', `model, thinking, and terms reach harness before args (cli=${cli}, keep=${keep})`,async()=>{
+ const h=harness();
+ const params={keep,name:'model-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',model:'opencode-go/gemini-4-argon',thinking:'high',terms:['What','Two words'],args:['--extra','1']};
+ if(cli)await h.cli.launchSubagent(params);else await launch(h,params);
+ const invocation=h.invocations[0];
+ const argv=keep?invocation.args.slice(invocation.args.indexOf('custom-pi')+1):invocation.args;
+ const expected=['--model','opencode-go/gemini-4-argon','--thinking','high','--terms','["What","Two words"]','--extra','1'];
+ assert.deepEqual(Array.from(argv.slice(0,expected.length)),expected);
+});
 checkpoint('launch', 'invalid CLI shell/harness options fail before launch', async () => {
- for(const params of [{dissolve:true,init:[' ']},{harness:' '}]) {
-  const h=harness();await assert.rejects(h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',...params}),/blank/);
+ for(const params of [{dissolve:true,init:[' ']},{harness:' '},{model:' '},{thinking:'turbo'},{terms:[' ']}]) {
+  const h=harness();await assert.rejects(h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',...params}));
   assert.equal(h.calls.length,0);
  }
 });
 checkpoint('launch', 'invalid shell/harness options fail before launch', async () => {
- for(const params of [{dissolve:true,init:[' ']},{harness:' '}]) {
-  const h=harness();await assert.rejects(launch(h,params),/blank/);
+ for(const params of [{dissolve:true,init:[' ']},{harness:' '},{model:' '},{thinking:'turbo'},{terms:[' ']}]) {
+  const h=harness();await assert.rejects(launch(h,params));
   assert.equal(h.calls.length,0);
  }
 });

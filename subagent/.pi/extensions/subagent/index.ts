@@ -19,7 +19,7 @@ import {
 
 import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "../../../station.ts";
 import { prependDubbed, withInit } from "../../../init.ts";
-import { resolveHarness, validateShellOptions } from "../../../harness.ts";
+import { buildHarnessArgs, resolveHarness, THINKING_LEVELS, validateShellOptions } from "../../../harness.ts";
 import { waitForStartupAck } from "../../../startup-ack.ts";
 import { normalizeCwd } from "../../../paths.ts";
 import { subagentEnvRows } from "../../../env.ts";
@@ -701,6 +701,9 @@ export default function (pi: ExtensionAPI) {
 			dubbed: Type.Optional(Type.Array(Type.String(), { description: "Names shown on the Herdr tab. Passed as literal arguments to dubbed before other init commands." })),
 			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires keep=true." })),
 			dissolve: Type.Optional(Type.Boolean({ description: "Leave no shell open after Pi exits. With init, run setup first in the same shell; otherwise launch Pi directly. Defaults to false." })),
+			model: Type.Optional(Type.String({ description: "Model pattern or ID for the Pi harness (for example, provider/id or id)." })),
+			thinking: Type.Optional(Type.Union(THINKING_LEVELS.map(level => Type.Literal(level)), { description: "Thinking level for the Pi harness: off, minimal, low, medium, high, xhigh, or max." })),
+			terms: Type.Optional(Type.Array(Type.String(), { description: "Notebook term names to preload via nt bootstrap (--terms). Omitted or empty adds nothing." })),
 			args: Type.Optional(Type.Array(Type.String(), { description: "Extra harness argv elements in order, preserving boundaries (including empty strings). Not shell init. Omitted or empty adds nothing." })),
 			harness: Type.Optional(Type.String({ description: "Pi-compatible executable name or path. Defaults to SUBAGENT_PI_BINARY or pi; not an arbitrary agent protocol." })),
 			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for init commands; profiles load by default on Windows." })),
@@ -710,7 +713,7 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
-			params = { ...params, init: prependDubbed(params.init, params.dubbed) };
+			params = { ...params, init: prependDubbed(params.init, params.dubbed), args: buildHarnessArgs(params) };
 			validateShellOptions(params.dissolve, params.init);
 			resolveHarness(params.harness);
 			if (params.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");

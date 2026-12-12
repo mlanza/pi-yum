@@ -65,6 +65,26 @@ test('harness defaults, overrides, legacy environment, and blank validation',()=
  } finally {if(prior===undefined)delete process.env.SUBAGENT_PI_BINARY;else process.env.SUBAGENT_PI_BINARY=prior;}
 });
 
+test('buildHarnessArgs synthesizes model, thinking, and terms before passthrough args',()=>{
+ assert.deepEqual(Array.from(harnessExports.buildHarnessArgs({})),[]);
+ assert.deepEqual(Array.from(harnessExports.buildHarnessArgs({terms:[]})),[]);
+ assert.deepEqual(
+  Array.from(harnessExports.buildHarnessArgs({
+   model:' opencode-go/gemini-4-argon ',
+   thinking:'high',
+   terms:[' What ','Two words'],
+   args:['--extra','value'],
+  })),
+  ['--model','opencode-go/gemini-4-argon','--thinking','high','--terms','["What","Two words"]','--extra','value'],
+ );
+ for(const level of ['off','minimal','low','medium','high','xhigh','max']){
+  assert.deepEqual(Array.from(harnessExports.buildHarnessArgs({thinking:level})),['--thinking',level]);
+ }
+ assert.throws(()=>harnessExports.buildHarnessArgs({model:'   '}),/model must be a nonblank/);
+ assert.throws(()=>harnessExports.buildHarnessArgs({thinking:'turbo'}),/thinking must be one of/);
+ assert.throws(()=>harnessExports.buildHarnessArgs({terms:['What',' ']}),/terms must not contain blank/);
+});
+
 for(const dissolve of [false,true]) test(`init preserves order, environment, cwd, and literal Pi arguments (dissolve=${dissolve})`,async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-init-test-'));
  try {
