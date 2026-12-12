@@ -102,7 +102,7 @@ function harness(options = {}) {
 }
 for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch ownership: ${parent ?? 'peer'}`, async () => {
  const { calls, tools, prompts } = harness();
- const result = await tools.subagent.execute('', { keep: true, name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged' } }, undefined, undefined, { cwd: process.cwd() });
+ const result = await tools.subagent.execute('', { mode: 'interactive', name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged' } }, undefined, undefined, { cwd: process.cwd() });
  const run = calls.find(a => a[0] === 'run');
  assert.equal(run.includes('--no-parent'), parent === undefined);
  assert.equal(run.includes('--parent'), parent !== undefined);
@@ -120,7 +120,7 @@ for (const parent of [undefined, 'self', 'owner']) checkpoint('launch', `launch 
 });
 for (const cli of [false, true]) checkpoint('launch', `real self resolver reaches launch owner (cli=${cli})`, async () => {
  const h = harness({ realResolver:true, env:{HC_TERMINAL_ID:'t58'}, getResult: args => ({stdout:JSON.stringify({address:args.at(-1),state:'live'})}) });
- const params = {keep:true,name:'identity-worker',prompt:'Wait.',parent:'self', ...(cli ? {currentTerminalId:'t60'} : {})};
+ const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent:'self', ...(cli ? {currentTerminalId:'t60'} : {})};
  const result = cli ? await h.cli.launchSubagent(params) : await launch(h, params);
  const expected = cli ? 't60' : 't58';
  const run = h.calls.find(a => a[0] === 'run');
@@ -134,7 +134,7 @@ for (const cli of [false, true]) checkpoint('launch', `real self resolver reache
 });
 for (const cli of [false, true]) checkpoint('launch', `ambiguous self fails before launch (cli=${cli})`, async () => {
  const h = harness({realResolver:true,getResult:() => ({exitCode:7,stderr:JSON.stringify({error:{kind:'needs_target',message:'which terminal? t49, t58'}})})});
- const params = {keep:true,name:'identity-worker',prompt:'Wait.',parent:'self'};
+ const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent:'self'};
  await assert.rejects(cli ? h.cli.launchSubagent(params) : launch(h,params), /Unable to resolve current terminal address.*needs_target/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));
 });
@@ -171,7 +171,7 @@ checkpoint('launch', 'caller resolution accepts only confirmed live identity', a
 });
 for (const cli of [false,true]) for (const parent of [undefined,'owner']) checkpoint('launch', `peer/explicit parent bypass caller discovery (cli=${cli}, parent=${parent})`,async () => {
  const h = harness({realResolver:true,env:{HC_TERMINAL_ID:'invalid'}});
- const params = {keep:true,name:'identity-worker',prompt:'Wait.',parent};
+ const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent};
  const result = cli ? await h.cli.launchSubagent(params) : await launch(h,params);
  assert.equal(cli ? result.parentId : result.details.parentId,parent);
  assert.ok(!h.calls.some(a => a[0] === 'get' && (a.length === 2 || a.at(-1) === 'invalid')));
@@ -239,7 +239,7 @@ checkpoint('filters', 'global discovery includes peers; ownership filters exclud
  assert.equal((await core.listSubagents({})).records.length, 4);
  assert.deepEqual(Array.from((await core.listSubagents({ parentId: 'owner', descendants: true })).records, r => r.id), ['child', 'grandchild']);
 });
-const launch = (h, params = {}) => h.tools.subagent.execute('', {keep:true,name:'worker',prompt:'Wait.',...params}, undefined, undefined, {cwd:process.cwd()});
+const launch = (h, params = {}) => h.tools.subagent.execute('', {mode:'interactive',name:'worker',prompt:'Wait.',...params}, undefined, undefined, {cwd:process.cwd()});
 checkpoint('launch', 'dissolve launches selected harness directly while preserving startup mode', async () => {
  const h=harness();await launch(h,{dissolve:true,harness:'custom-pi',submit:false});
  const run=h.calls.find(a=>a[0]==='run');
@@ -253,7 +253,7 @@ checkpoint('launch', 'CLI launch shares dissolve and harness executable selectio
 });
 for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launch', `harness args reach direct launch (cli=${cli}, keep=${keep})`,async()=>{
  const h=harness();const args=['--terms','["What","Not"]','two words',"a'b",''];
- const params={keep,name:'argv-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',args};
+ const params={keep,mode:keep?'interactive':'batch',name:'argv-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',args};
  if(cli)await h.cli.launchSubagent(params);else await launch(h,params);
  const invocation=h.invocations[0];
  const argv=keep?invocation.args.slice(invocation.args.indexOf('custom-pi')+1):invocation.args;
@@ -261,7 +261,7 @@ for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launc
 });
 for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launch', `model, thinking, and terms reach harness before args (cli=${cli}, keep=${keep})`,async()=>{
  const h=harness();
- const params={keep,name:'model-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',model:'opencode-go/gemini-4-argon',thinking:'high',terms:['What','Two words'],args:['--extra','1']};
+ const params={keep,mode:keep?'interactive':'batch',name:'model-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',model:'opencode-go/gemini-4-argon',thinking:'high',terms:['What','Two words'],args:['--extra','1']};
  if(cli)await h.cli.launchSubagent(params);else await launch(h,params);
  const invocation=h.invocations[0];
  const argv=keep?invocation.args.slice(invocation.args.indexOf('custom-pi')+1):invocation.args;
@@ -275,7 +275,7 @@ checkpoint('launch', 'invalid CLI shell/harness options fail before launch', asy
  }
 });
 checkpoint('launch', 'invalid shell/harness options fail before launch', async () => {
- for(const params of [{dissolve:true,init:[' ']},{harness:' '},{model:' '},{thinking:'turbo'},{terms:[' ']}]) {
+ for(const params of [{dissolve:true,bootstrap:[' ']},{harness:' '},{model:' '},{thinking:'turbo'},{terms:[' ']}]) {
   const h=harness();await assert.rejects(launch(h,params));
   assert.equal(h.calls.length,0);
  }
@@ -348,11 +348,11 @@ checkpoint('prompt', 'submission requires a nonblank prompt even for persistent 
  }
 });
 checkpoint('prompt', 'submit false requires a persistent worker', async () => {
- const h = harness(); await assert.rejects(launch(h,{keep:false,submit:false}), /requires keep=true/);
+ const h = harness(); await assert.rejects(launch(h,{mode:'batch',submit:false}), /requires interactive mode/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('prompt', 'visible one-shot is registered in core and presented', async () => {
- const h=harness(); const result=await launch(h,{keep:false});
+ const h=harness(); const result=await launch(h,{mode:'batch'});
  assert.equal(result.details.terminalId,'new-agent');
  assert.equal(result.content[0].text,'one-shot result');
  assert.ok(h.calls.some(a=>a[0]==='label' && a.includes('herdr.space=space-1')));

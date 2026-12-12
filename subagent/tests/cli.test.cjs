@@ -32,11 +32,21 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
    assert.match(plain,/--thinking/);
    assert.match(plain,/--term/);
    assert.doesNotMatch(plain,/--max\b/);
+   for (const flag of ['--dissolve','--background']) {
+    const start=plain.search(new RegExp(`^\\s*${flag}\\b`,'m'));
+    assert.ok(start>=0,`${flag} missing from launch help`);
+    assert.match(plain.slice(start),/^[^\n]*\(Default: false\)|^[^\n]*\n[^\n]*\(Default: false\)/,`${flag} help must show (Default: false)`);
+   }
+   assert.match(plain,/--mode[^\n]*\(Default: "interactive"/);
+   assert.match(plain,/--bootstrap/);
+   assert.doesNotMatch(plain,/--keep\b/);
+   assert.doesNotMatch(plain,/--init\b/);
+   assert.doesNotMatch(plain,/--dissolve[^\n]*\(default false\)/,'--dissolve default must come from Cliffy, not prose');
   }
  });
 }
 for (const args of [
- ['launch'], ['launch','--keep','--max','0'], ['launch','--submit','false','--prompt','test'], ['launch','--keep','--name','bad name'], ['launch','--keep','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
+ ['launch'], ['launch','--mode','interactive','--max','0'], ['launch','--mode','bogus','--prompt','test'], ['launch','--keep','--prompt','test'], ['launch','--init','echo hi','--prompt','test'], ['launch','--name','bad name'], ['launch','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
  ['session','t1'], ['session','t1','--head','nope'], ['session','t1','--head','1.5'],
  ['session','t1','--head','-1'], ['session','t1','--tail','-1'],
  ['session','t1','--tail','1','--format','bogus'],
@@ -52,6 +62,18 @@ test('Cliffy accepts all list flags together',()=>{
  // while ensuring this parser test cannot start any external terminal command.
  assert.equal(result.status,1);
  assert.match(result.stderr,/Requires run access/);
+});
+test('Cliffy accepts --submit false alone (interactive is the default)',()=>{
+ const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','launch','--submit','false','--prompt','test'],{encoding:'utf8',timeout:30000});
+ assert.equal(result.status,1);
+ assert.match(result.stderr,/Requires (run|write) access/,'submit=false alone must pass validation and fail only at a permission boundary');
+ assert.doesNotMatch(result.stderr,/submit=false requires/);
+});
+test('Cliffy rejects --submit false with --mode batch before any launch attempt',()=>{
+ const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','launch','--submit','false','--mode','batch','--prompt','test'],{encoding:'utf8',timeout:30000});
+ assert.ok([1,2].includes(result.status),`expected a CLI error exit code, received ${result.status}`);
+ assert.match(result.stderr,/submit=false requires interactive mode/);
+ assert.doesNotMatch(result.stderr,/Requires run access/,'mode validation must fail before invoking the core');
 });
 test('CLI env reports status, description, and default without values',()=>{
  const env={...process.env,SUBAGENT_INIT_SHELL:'zsh',SUBAGENT_PI_BINARY:'pi-bin'};

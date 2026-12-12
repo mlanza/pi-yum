@@ -682,11 +682,11 @@ export default function (pi: ExtensionAPI) {
 		label: "Subagent",
 		executionMode: "sequential",
 		description: "Launch an independent peer by default, or an owned child with an explicit parent, in Herdr App.",
-		promptSnippet: "Launch a delegated Subagent for a one-shot or keep-mode task.",
+		promptSnippet: "Launch a delegated Subagent for a one-shot (batch) or interactive task.",
 		promptGuidelines: [
 			"Omit subagent parent for an independent peer; use parent=\"self\" for an owned child.",
-			"Use subagent with keep=false for disposable one-shot work.",
-			"Use subagent with keep=true when the work must remain inspectable in Herdr App and coordinate over pi-intercom.",
+			"Use subagent with mode=\"batch\" for disposable one-shot work that returns output.",
+			"Use subagent with mode=\"interactive\" (the default) when the work must remain inspectable in Herdr App and coordinate over pi-intercom.",
 			"Use subagent_agent with self=true to identify your own session before using interrupt, kill, or rm.",
 			"Use subagent with background=true when the child should not be presented in Herdr App.",
 			"Use subagent to run work in Herdr App, not the herdr CLI/TUI.",
@@ -696,28 +696,30 @@ export default function (pi: ExtensionAPI) {
 			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
 			prompt: Type.Optional(Type.String({ description: "Initial task prompt. Required when submit is true (the default); omit with submit=false for an empty standby agent." })),
-			init: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops launch; environment and cwd changes carry into Pi." })),
-			dubbed: Type.Optional(Type.Array(Type.String(), { description: "Names shown on the Herdr tab. Passed as literal arguments to dubbed before other init commands." })),
-			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires keep=true." })),
-			dissolve: Type.Optional(Type.Boolean({ description: "Leave no shell open after Pi exits. With init, run setup first in the same shell; otherwise launch Pi directly. Defaults to false." })),
+			bootstrap: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops launch; environment and cwd changes carry into Pi." })),
+			dubbed: Type.Optional(Type.Array(Type.String(), { description: "Names shown on the Herdr tab. Passed as literal arguments to dubbed before other bootstrap commands." })),
+			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires interactive mode." })),
+			dissolve: Type.Optional(Type.Boolean({ description: "Leave no shell open after Pi exits. With bootstrap, run setup first in the same shell; otherwise launch Pi directly. Defaults to false." })),
 			model: Type.Optional(Type.String({ description: "Model pattern or ID for the Pi harness (for example, provider/id or id)." })),
 			thinking: Type.Optional(Type.Union(THINKING_LEVELS.map(level => Type.Literal(level)), { description: "Thinking level for the Pi harness: off, minimal, low, medium, high, xhigh, or max." })),
 			terms: Type.Optional(Type.Array(Type.String(), { description: "Notebook term names to preload via nt bootstrap (--terms). Omitted or empty adds nothing." })),
-			args: Type.Optional(Type.Array(Type.String(), { description: "Extra harness argv elements in order, preserving boundaries (including empty strings). Not shell init. Omitted or empty adds nothing." })),
+			args: Type.Optional(Type.Array(Type.String(), { description: "Extra harness argv elements in order, preserving boundaries (including empty strings). Not shell bootstrap. Omitted or empty adds nothing." })),
 			harness: Type.Optional(Type.String({ description: "Pi-compatible executable name or path. Defaults to SUBAGENT_PI_BINARY or pi; not an arbitrary agent protocol." })),
-			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for init commands; profiles load by default on Windows." })),
-			keep: Type.Optional(Type.Boolean({ description: "Keep the subagent session around after the task finishes." })),
+			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for bootstrap commands; profiles load by default on Windows." })),
+			mode: Type.Optional(Type.Union([Type.Literal("interactive"), Type.Literal("batch")], { description: "Interactive (the default) keeps the subagent session around after the task finishes; batch runs one-shot and returns output." })),
 			background: Type.Optional(Type.Boolean({ description: "Launch without Herdr-visible presentation. Defaults to false." })),
 			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata for Herdr App." }))),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
-			params = { ...params, init: prependDubbed(params.init, params.dubbed), args: buildHarnessArgs(params) };
-			validateShellOptions(params.dissolve, params.init);
+			const bootstrap = prependDubbed(params.bootstrap, params.dubbed);
+			const keep = (params.mode ?? "interactive") !== "batch";
+			params = { ...params, args: buildHarnessArgs(params) };
+			validateShellOptions(params.dissolve, bootstrap);
 			resolveHarness(params.harness);
-			if (params.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
+			if (bootstrap?.some(command => !command.trim())) throw new Error("bootstrap commands must not be blank.");
 
-			if (params.submit === false && !params.keep) throw new Error("submit=false requires keep=true so the staged prompt remains available.");
+			if (params.submit === false && !keep) throw new Error("submit=false requires interactive mode so the staged prompt remains available.");
 			if (params.submit !== false && !params.prompt?.trim()) {
 				throw new Error("subagent requires a prompt when submitting.");
 			}
@@ -735,7 +737,7 @@ export default function (pi: ExtensionAPI) {
 			delete labels["herdr.space"];
 			delete labels["herdr.tab"];
 
-			if (params.keep) {
+			if (keep) {
 				const background = params.background ?? false;
 				const result = await (background ? spawnInteractiveKeepSubagent : spawnVisibleHerdrAgent)({
 					cwd,
@@ -746,14 +748,14 @@ export default function (pi: ExtensionAPI) {
 					args: params.args,
 					harness: params.harness,
 					dissolve: params.dissolve,
-					init: params.init,
+					init: bootstrap,
 					noProfile: params.noProfile,
 					labels,
 					parentId,
 				});
 
 				onUpdate?.({
-					content: [{ type: "text", text: background ? `Launched background keep-mode subagent ${name} at ${formatDisplayPath(cwd) ?? cwd}.` : `Launched keep-mode subagent ${name} in Herdr App at ${formatDisplayPath(cwd) ?? cwd}.` }],
+					content: [{ type: "text", text: background ? `Launched background interactive subagent ${name} at ${formatDisplayPath(cwd) ?? cwd}.` : `Launched interactive subagent ${name} in Herdr App at ${formatDisplayPath(cwd) ?? cwd}.` }],
 					details: {
 						id: name,
 						name,
@@ -778,7 +780,7 @@ export default function (pi: ExtensionAPI) {
 				});
 
 				return {
-					content: [{ type: "text", text: background ? `Background keep-mode subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` : `Keep-mode subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` }],
+					content: [{ type: "text", text: background ? `Background interactive subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` : `Interactive subagent launched: ${name} at ${formatDisplayPath(cwd) ?? cwd}` }],
 					details: {
 						id: name,
 						name,
@@ -803,7 +805,7 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			const outputState = await runPrintSubagent({ cwd, name, prompt: params.prompt ?? "", labels, background: params.background ?? false, parentId, init: params.init, noProfile: params.noProfile, harness: params.harness, args: params.args, dissolve: params.dissolve });
+			const outputState = await runPrintSubagent({ cwd, name, prompt: params.prompt ?? "", labels, background: params.background ?? false, parentId, init: bootstrap, noProfile: params.noProfile, harness: params.harness, args: params.args, dissolve: params.dissolve });
 			const output = outputState.stdout.trim();
 			const stderr = outputState.stderr.trim();
 			const ok = outputState.exitCode === 0 && outputState.signal === null;

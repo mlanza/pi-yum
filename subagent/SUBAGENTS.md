@@ -19,7 +19,7 @@ The system should support two launch modes, plus an explicit presentation toggle
 - Best for disposable, print-and-done tasks
 
 ### 2. Long-lived mode
-- Launch with a `--keep` option
+- Launch interactively (the default `--mode interactive`)
 - The subagent receives ownership instructions; pi-intercom supplies its own usage guidance. Owned children receive their parent's Herdr terminal address, a reporting/clarification duty, and a reminder to resolve that address to a Pi session before contacting it. Peers follow the task's coordination instructions.
 - The subagent stays around after completion
 - A human can inspect the finished work later in **Herdr App**
@@ -30,7 +30,7 @@ The system should support two launch modes, plus an explicit presentation toggle
 - Default: `false`
 - `false` = present the subagent visibly in Herdr App when applicable
 - `true` = launch without Herdr-visible presentation
-- This is independent of `keep`
+- This is independent of `mode`
 
 ## Subagent tools
 
@@ -41,7 +41,7 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
 
 #### Parameters
 - `parent?: string`
-  - Omit for an unowned peer. Keep-mode uses `hc run --no-parent`, without ownership labels or parent-reporting instructions.
+  - Omit for an unowned peer. Interactive mode uses `hc run --no-parent`, without ownership labels or parent-reporting instructions.
   - Use `"self"` for an owned child of the current Herdr terminal, or supply a Herdr terminal address/name; Pi session IDs are not terminal addresses. Caller resolution verifies the explicit CLI `--current-terminal-id` first, then `HC_TERMINAL_ID`; without either, only a successful `hc get --json` live-terminal record is accepted. Invalid identities or ambiguous discovery fail rather than selecting another owner.
   - Explicit ownership uses `hc run --parent <terminal>` and child/descendant listing follows that terminal relationship.
   - One-shot work still returns output directly and exits; omitted parent records no owner but does not detach the short-lived OS process.
@@ -59,16 +59,16 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - Optional when `submit` is `false`; an omitted or blank prompt leaves the editor empty with no generated instructions.
 - `submit?: boolean`
   - Defaults to `true`: submit the instructions through Pi's native message API to begin the task.
-  - `false` stages the instructions through Pi's editor API without submitting; requires `keep: true`.
-  - For an empty standby agent, use `keep: true, submit: false` and omit `prompt`.
-- `keep?: boolean`
-  - Default: `false`.
-  - `false` = self-closing one-shot form.
-  - `true` = long-lived/reviewable form.
-  - If `prompt` is omitted, `keep` must be `true`.
+  - `false` stages the instructions through Pi's editor API without submitting; requires interactive mode (the default).
+  - For an empty standby agent, use interactive mode (the default), `submit: false` and omit `prompt`.
+- `mode?: "interactive" | "batch"`
+  - Default: `"interactive"` = long-lived/reviewable form; the session stays available after its initial task.
+  - `"batch"` = self-closing one-shot form that waits for completion and returns output directly.
+  - If `prompt` is omitted, `mode` must be `"interactive"`.
+  - CLI: `--mode <mode>`.
 - `dissolve?: boolean`
-  - Default: `false`: run inside a shell. In keep-mode, the same shell remains interactive after Pi exits; init environment, cwd, variables, and functions stay in that shell. Print-mode still exits and returns captured output.
-  - `true`: leave no shell open after Pi exits. With `init`, run setup in the same shell first, then replace it with Pi on POSIX or invoke Pi and exit with its status on PowerShell. Without init, invoke the harness directly.
+  - Default: `false`: run inside a shell. In interactive mode, the same shell remains interactive after Pi exits; bootstrap environment, cwd, variables, and functions stay in that shell. Print-mode still exits and returns captured output.
+  - `true`: leave no shell open after Pi exits. With `bootstrap`, run setup in the same shell first, then replace it with Pi on POSIX or invoke Pi and exit with its status on PowerShell. Without bootstrap, invoke the harness directly.
   - Direct invocation opts out of shell-side startup gating; Herdr presentation and Pi startup acknowledgment still occur.
   - CLI: `--dissolve`.
 - `model?: string`
@@ -81,19 +81,19 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - Notebook term names to preload via `nt` bootstrap (`--terms <jsonArray>`). Omitted or empty arrays add nothing; blank term entries are rejected.
   - CLI: repeat `--term <name>`, e.g. `--term What --term "Two words"`.
 - `args?: string[]`
-  - Extra harness argv elements, in order, appended after synthesized `--model`, `--thinking`, and `--terms` flags. Not shell init; each string remains one argument through shell and direct launches, keep and print modes. Empty strings are allowed; omitted/empty arrays add nothing.
+  - Extra harness argv elements, in order, appended after synthesized `--model`, `--thinking`, and `--terms` flags. Not shell bootstrap; each string remains one argument through shell and direct launches, in interactive and batch modes. Empty strings are allowed; omitted/empty arrays add nothing.
   - Example: `args: ['--terms', '["What","Not"]']`.
-  - CLI: repeat `--arg <value>`. Use `--arg=--terms` for flag-like values. PowerShell example: `subagent launch --keep --prompt 'Wait.' --harness nt --arg=--terms --arg='["What","Not"]'` (the harness must remain Pi-compatible).
+  - CLI: repeat `--arg <value>`. Use `--arg=--terms` for flag-like values. PowerShell example: `subagent launch --prompt 'Wait.' --harness nt --arg=--terms --arg='["What","Not"]'` (the harness must remain Pi-compatible).
 - `harness?: string`
   - Pi-compatible executable name or path, shared by the extension and CLI (`--harness <executable>`).
   - Defaults to `SUBAGENT_PI_BINARY` when set, otherwise `pi`. An explicit value wins; blank values are rejected.
   - This selects an executable, not a new agent protocol: Pi CLI flags and the startup-extension protocol remain required.
 - `dubbed?: string[]`
-  - Names shown on the Herdr tab, distinct from the stable agent name. Prepends one literal shell-quoted `dubbed` command before other init commands.
+  - Names shown on the Herdr tab, distinct from the stable agent name. Prepends one literal shell-quoted `dubbed` command before other bootstrap commands.
   - CLI: repeat `--dubbed <name>`. Empty arrays add nothing; blank names are rejected.
-- `init?: string[]`
+- `bootstrap?: string[]`
   - Ordered shell commands before Pi; environment and cwd changes carry into Pi, including with `dissolve: true`.
-  - CLI: repeat `--init <command>`. Windows PowerShell loads profiles by default; `noProfile: true` / `--no-profile` skips them. Unix uses POSIX sh.
+  - CLI: repeat `--bootstrap <command>`. Windows PowerShell loads profiles by default; `noProfile: true` / `--no-profile` skips them. Unix uses POSIX sh.
 - `background?: boolean`
   - Optional presentation toggle.
   - Default: `false`.
@@ -269,9 +269,9 @@ Forces termination immediately.
 - `state: string`
 - `killed: boolean`
 
-## What `--keep` means
+## What interactive mode means
 
-`--keep` is an explicit launch option for subagents.
+`--mode interactive` is the default launch mode for subagents.
 
 It means:
 - keep the subagent session around after it finishes
@@ -303,25 +303,25 @@ That way the subagent knows:
 
 ### Must have
 - Subagents are visible in **Herdr App**, not only in the Pi TUI.
-- Finished subagents remain open by default when `--keep` is used.
+- Finished subagents remain open by default in interactive mode.
 - A human can inspect the work after completion in Herdr App.
 - Intercom is the coordination path for long-lived subagents.
 - Removal is opt-in, not automatic.
 
 ### Must not have
-- Subagents that vanish immediately after completion when `--keep` is set.
+- Subagents that vanish immediately after completion in interactive mode.
 - A design that only supports print-and-exit sessions.
 - TUI-only observability.
 - Hidden orchestration that leaves no inspectable artifact.
 
 ## Expected behavior
 
-### Without `--keep`
+### With `--mode batch`
 - Spawn the subagent using `-p`
 - The agent finishes and exits normally
 - No long-lived review surface is required
 
-### With `--keep`
+### With `--mode interactive` (the default)
 - Spawn the subagent with ownership instructions, without duplicating pi-intercom's tool/skill guidance or explaining process lifetime
 - Keep the session available after work completes
 - Preserve the transcript for later inspection in Herdr App
@@ -352,7 +352,7 @@ The goal is to let a human **see what the agents did** and, if needed, continue 
 
 That means the extension needs a control surface for:
 - launching subagents
-- keeping them around when requested
+- keeping them around by default in interactive mode
 - binding them to intercom
 - making their work reviewable after completion in Herdr App
 
@@ -360,13 +360,13 @@ That means the extension needs a control surface for:
 
 The refined requirement is:
 
-> Build a Pi extension for subagent orchestration in **Herdr App**, with two launch modes: one-shot `-p`, or long-lived `--keep` with pi-intercom, so subagents remain inspectable after they finish.
+> Build a Pi extension for subagent orchestration in **Herdr App**, with two launch modes: one-shot `-p` (`--mode batch`), or long-lived interactive mode (the default) with pi-intercom, so subagents remain inspectable after they finish.
 
 ## TODOs
 
 - DONE [#A] Spec and validate `model`, `thinking`, and `terms` flag construction for the Pi harness in [`launch.ts`](launch.ts) and [`index.ts`](.pi/extensions/subagent/index.ts) #S
 - DONE [#A] Wire `--model`, `--thinking`, and repeatable `--term` into CLI [`subagent.ts`](subagent.ts) and tool schema in [`index.ts`](.pi/extensions/subagent/index.ts) #S
-- DONE [#B] Add unit tests covering `model`, `thinking`, and `terms` across keep, print, init, and dissolve launch paths #S
+- DONE [#B] Add unit tests covering `model`, `thinking`, and `terms` across interactive, batch, bootstrap, and dissolve launch paths #S
 - DONE [#B] Promote `model`, `thinking`, and `terms` from Proposed to the `subagent` tool parameters spec in [`SUBAGENTS.md`](SUBAGENTS.md) #XS
 - DONE [#C] Add first-class `model`, `thinking`, and `terms` launch options to `subagent` tool and CLI #M #Elephant
 

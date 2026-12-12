@@ -107,7 +107,7 @@ for(const dissolve of [false,true]) test(`failed init prevents later commands an
  }finally{fs.rmSync(folder,{recursive:true,force:true});}
 });
 
-test('dissolve with init exits with Pi status even in keep mode',async()=>{
+test('dissolve with bootstrap exits with Pi status even in interactive mode',async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-dissolve-'));
  try {
   const invocation=await withInit({command:process.execPath,args:['-e','process.exit(7)']},[isPwsh?"$env:SETUP_DONE='yes'":"export SETUP_DONE=yes"],folder,{noProfile:true,dissolve:true,keep:true});

@@ -6,11 +6,11 @@ Pi extension for **Herdr App** subagent orchestration.
 
 - This is **not** for the `herdr` CLI/TUI.
 - It supports observable subagents in Herdr App.
-- `init` accepts an ordered array of shell commands (CLI: repeat `--init <command>`). Commands run in one shell before Pi: PowerShell with profiles on Windows, `zsh` on macOS when available, otherwise `sh`; `SUBAGENT_INIT_SHELL` can force `pwsh`, `zsh`, `bash`, or `sh`. Set `noProfile: true` (CLI: `--no-profile`) for a clean PowerShell shell. Visible launches hold init behind a startup gate until the shell's pane/tab and initial tab name are confirmed; tab-aware init commands such as `dubbed "@Devon"` can then rename their own tab without being overwritten by presentation. Background launches release the gate after terminal bookkeeping, without creating a tab. Environment, shell state, and cwd changes carry into Pi; failure stops later commands and Pi. Keep-mode non-PowerShell shells hand back to an interactive shell after Pi exits so the pane stays open. Commands must finish, not start an interactive program. This supports both keep-mode and one-shot launches. Workspace placement uses the requested launch cwd, not a cwd changed by init. `dubbed` (CLI: repeat `--dubbed <name>`) supplies names shown on the Herdr tab and prepends a literal `dubbed` command before other init commands. With `dissolve: true`, setup still runs in the same shell, but no shell stays open after Pi exits: POSIX replaces the shell with Pi; PowerShell invokes Pi and exits with its status. Without init, dissolve invokes Pi directly.
-- `prompt` is required only when `submit` is `true`. Use `{ keep: true, submit: false }` without a prompt for an empty standby agent: no generated instructions and no model turn.
-- `submit` defaults to `true`: a worker-local startup extension submits the prompt through Pi's native `sendUserMessage`. `submit: false` puts the same prompt in the editor through `setEditorText`, without submitting, and requires `keep: true`. This preserves punctuation, Unicode and whitespace without terminal key-name parsing or reliance on custom keybindings.
+- `bootstrap` accepts an ordered array of shell commands (CLI: repeat `--bootstrap <command>`; formerly `--init`). Commands run in one shell before Pi: PowerShell with profiles on Windows, `zsh` on macOS when available, otherwise `sh`; `SUBAGENT_INIT_SHELL` can force `pwsh`, `zsh`, `bash`, or `sh`. Set `noProfile: true` (CLI: `--no-profile`) for a clean PowerShell shell. Visible launches hold bootstrap behind a startup gate until the shell's pane/tab and initial tab name are confirmed; tab-aware bootstrap commands such as `dubbed "@Devon"` can then rename their own tab without being overwritten by presentation. Background launches release the gate after terminal bookkeeping, without creating a tab. Environment, shell state, and cwd changes carry into Pi; failure stops later commands and Pi. Interactive-mode non-PowerShell shells hand back to an interactive shell after Pi exits so the pane stays open. Commands must finish, not start an interactive program. This supports both interactive-mode and batch launches. Workspace placement uses the requested launch cwd, not a cwd changed by bootstrap. `dubbed` (CLI: repeat `--dubbed <name>`) supplies names shown on the Herdr tab and prepends a literal `dubbed` command before other bootstrap commands. With `dissolve: true`, setup still runs in the same shell, but no shell stays open after Pi exits: POSIX replaces the shell with Pi; PowerShell invokes Pi and exits with its status. Without bootstrap, dissolve invokes Pi directly.
+- `prompt` is required only when `submit` is `true`. Use `{ mode: "interactive", submit: false }` (interactive is the default) without a prompt for an empty standby agent: no generated instructions and no model turn.
+- `submit` defaults to `true`: a worker-local startup extension submits the prompt through Pi's native `sendUserMessage`. `submit: false` puts the same prompt in the editor through `setEditorText`, without submitting, and requires interactive mode (the default). This preserves punctuation, Unicode and whitespace without terminal key-name parsing or reliance on custom keybindings.
 - The launcher waits for the startup extension to acknowledge the requested delivery mode before reporting success. Acknowledgments are published by atomic rename, preventing empty/partial JSON reads; the reader also retries legacy partial writes within a bounded timeout. Prompt files are removed after acknowledgment; reload does not redeliver the task.
-- `subagent` launches one-shot or keep-mode work. Omit `parent` for an independent peer; use `parent: "self"` for an owned child, or supply a Herdr terminal address/name (not a Pi session ID).
+- `subagent` launches batch (one-shot) or interactive work; interactive is the default. Omit `parent` for an independent peer; use `parent: "self"` for an owned child, or supply a Herdr terminal address/name (not a Pi session ID).
 - Keep-mode peers launch with `--no-parent`; children launch with explicit `--parent`. Peers have no ownership labels or parent-reporting instructions and are excluded from child/descendant lists. Global discovery still includes peers.
 - One-shot work still returns output directly and exits; omitted `parent` adds no ownership metadata.
 - Ownership label keys `parentId` and `subagent.parentId` are reserved and cannot be supplied through `labels`.
@@ -22,7 +22,7 @@ Pi extension for **Herdr App** subagent orchestration.
 - `background=true` explicitly skips App placement and pane creation. `--no-notify` controls parent notes, not visibility.
 - Launches use a per-cwd filesystem lock across Pi extension processes. A crashed launcher can leave a stale lock; timeout reports its path instead of silently bypassing it.
 - One-shot output is captured directly from the worker process, not scraped from its pane. Its terminal stays available for review.
-- `pi-intercom` is a runtime dependency for keep-mode sessions.
+- `pi-intercom` is a runtime dependency for interactive-mode sessions.
 
 ## Paths
 
@@ -30,7 +30,7 @@ Pi extension for **Herdr App** subagent orchestration.
 
 ## Tools
 
-- `subagent` — launch a one-shot or keep-mode subagent
+- `subagent` — launch a batch or interactive subagent
 - `subagent_env` — show the key environment knobs, a yes/no status, a short note, and the default without exposing values
 - `subagent_agent` — inspect the current session before lifecycle actions
 - `subagent_list` — list subagents, optionally narrowing to children

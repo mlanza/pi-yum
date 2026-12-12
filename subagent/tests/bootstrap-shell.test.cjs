@@ -28,7 +28,7 @@ function readScript(file) {
  return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 }
 
-test('mac prefers zsh and keep mode hands back to zsh interactively', async () => {
+test('mac prefers zsh and interactive mode hands back to zsh interactively', async () => {
  const { resolveInitShell, withInit } = loadInitModule({ platform: 'darwin', env: { SHELL: '/bin/zsh' } });
  assert.equal(resolveInitShell(), 'zsh');
  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'subagent-init-shell-'));

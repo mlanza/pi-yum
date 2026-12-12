@@ -47,7 +47,7 @@ export async function launchSubagent(input: LaunchOptions) {
  const readySend = Boolean(input.keep && input.submit !== false);
  validateShellOptions(input.dissolve, input.init);
  const pi = resolveHarness(input.harness, input.piBinary);
- if (input.submit === false && !input.keep) throw new Error("submit=false requires keep=true.");
+ if (input.submit === false && !input.keep) throw new Error("submit=false requires interactive mode.");
  if (input.submit !== false && !input.prompt?.trim()) throw new Error("launch requires a prompt when submitting.");
  if (input.parent !== undefined && !input.parent.trim()) throw new Error("parent must be self or a terminal reference; omit it for a peer.");
  if (input.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
