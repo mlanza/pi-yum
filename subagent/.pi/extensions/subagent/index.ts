@@ -697,7 +697,7 @@ export default function (pi: ExtensionAPI) {
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
 			prompt: Type.Optional(Type.String({ description: "Initial task prompt. Required when submit is true (the default); omit with submit=false for an empty standby agent." })),
 			bootstrap: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops launch; environment and cwd changes carry into Pi." })),
-			dubbed: Type.Optional(Type.Array(Type.String(), { description: "Names shown on the Herdr tab. Passed as literal arguments to dubbed before other bootstrap commands." })),
+			tabname: Type.Optional(Type.Array(Type.String(), { description: "Names shown on the Herdr tab." })),
 			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires interactive mode." })),
 			dissolve: Type.Optional(Type.Boolean({ description: "Leave no shell open after Pi exits. With bootstrap, run setup first in the same shell; otherwise launch Pi directly. Defaults to false." })),
 			model: Type.Optional(Type.String({ description: "Model pattern or ID for the Pi harness (for example, provider/id or id)." })),
@@ -712,7 +712,7 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
-			const bootstrap = prependDubbed(params.bootstrap, params.dubbed);
+			const bootstrap = prependDubbed(params.bootstrap, params.tabname);
 			const keep = (params.mode ?? "interactive") !== "batch";
 			params = { ...params, args: buildHarnessArgs(params) };
 			validateShellOptions(params.dissolve, bootstrap);

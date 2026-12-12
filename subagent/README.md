@@ -9,11 +9,11 @@ This repo's subagent launcher has a shell detail worth remembering:
 
 ## Naming during launch
 
-CLI: `subagent launch --dubbed "@Devon" --dubbed Developer --prompt "Review the code"`
+CLI: `subagent launch --tabname "@Devon" --tabname Developer --prompt "Review the code"`
 
-Tool: `{"dubbed": ["@Devon", "Developer"], "prompt": "Review the code"}`
+Tool: `{"tabname": ["@Devon", "Developer"], "prompt": "Review the code"}`
 
-These names appear on the Herdr tab, distinct from the stable agent name set with `name`. Both prepend `dubbed '@Devon' 'Developer'` as the first bootstrap command, before any supplied bootstrap commands. Names are shell-quoted as literal arguments. An omitted or empty array adds nothing; blank names are rejected. With `dissolve`, setup still runs in the same shell before Pi, but no shell remains open after Pi exits. POSIX shells replace themselves with Pi using `exec`; PowerShell invokes Pi and exits with its exit code. Without setup, `dissolve` launches Pi directly.
+These names appear on the Herdr tab, distinct from the stable agent name set with `name`. Names are shell-quoted as literal arguments. An omitted or empty array adds nothing; blank names are rejected. With `dissolve`, setup still runs in the same shell before Pi, but no shell remains open after Pi exits. POSIX shells replace themselves with Pi using `exec`; PowerShell invokes Pi and exits with its exit code. Without setup, `dissolve` launches Pi directly.
 
 For the full extension contract, see:
 

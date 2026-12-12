@@ -104,14 +104,14 @@ async function killCommand(opts: JsonOptions & { reason?: string }, id: string) 
  printTable(result);
 }
 
-async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels" | "terms" | "keep" | "init"> & { label?: string[]; profile?: boolean; arg?: string[]; term?: string[]; mode?: "interactive" | "batch"; bootstrap?: string[] }) {
+async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels" | "terms" | "keep" | "init" | "dubbed" | "currentTerminalId"> & { label?: string[]; profile?: boolean; arg?: string[]; term?: string[]; mode?: "interactive" | "batch"; bootstrap?: string[]; tabname?: string[]; tid?: string }) {
  const labels: Record<string, string> = {};
  for (const label of opts.label ?? []) {
   const split = label.indexOf("=");
   if (split < 1) throw new Error("--label requires key=value.");
   labels[label.slice(0, split)] = label.slice(split + 1);
  }
- const result = await launchSubagent({ ...opts, keep: opts.mode !== "batch", init: opts.bootstrap, args: opts.arg, terms: opts.term, labels, noProfile: opts.profile === false });
+ const result = await launchSubagent({ ...opts, keep: opts.mode !== "batch", init: opts.bootstrap, dubbed: opts.tabname, currentTerminalId: opts.tid, args: opts.arg, terms: opts.term, labels, noProfile: opts.profile === false });
  if (wantsJson(opts)) printJson(result);
  else printTable(result);
  if (result.state === "failed") Deno.exitCode = 1;
@@ -154,7 +154,7 @@ command.command("launch", new Command()
  .type("thinkingLevel", new EnumType(THINKING_LEVELS))
  .type("launchMode", new EnumType(["interactive", "batch"] as const))
  .option("--parent <id:string>", "Owner terminal address/name, or self; omitted means independent peer.")
- .option("--current-terminal-id <id:string>", "Explicit caller terminal for --parent self.")
+ .option("--tid <id:string>", "Explicit caller terminal for --parent self.")
  .option("--name <name:string>", "Stable agent name; generated when omitted.")
  .option("--cwd <path:string>", "Child working directory; defaults to the current directory.")
  .option("--prompt <text:string>", "Initial task; required when --submit is true (the default). Omit with --submit false in interactive mode for standby.")
@@ -162,7 +162,7 @@ command.command("launch", new Command()
  .option("--thinking <level:thinkingLevel>", "Thinking level for the Pi harness: off, minimal, low, medium, high, xhigh, or max.")
  .option("--term <name:string>", "Notebook term name to preload via nt bootstrap (--terms); repeat for multiple terms.", { collect: true })
  .option("--bootstrap <command:string>", "Run after tab presentation, before Pi in the same shell; repeat for ordered commands. PowerShell on Windows, sh elsewhere. Failure stops launch; environment/cwd changes carry into Pi.", { collect: true })
- .option("--dubbed <name:string>", "Names shown on the Herdr tab; repeat for multiple names. Runs dubbed before other init commands.", { collect: true })
+ .option("--tabname <name:string>", "Names shown on the Herdr tab; repeat for multiple names.", { collect: true })
  .option("--dissolve", "Leave no shell open after Pi exits. With bootstrap, run setup first in the same shell; otherwise launch Pi directly.", { default: false })
  .option("--arg <value:string>", "Extra harness argv element; repeat in order. Use --arg=--flag for flag-like values; not shell init.", { collect: true })
  .option("--harness <executable:string>", "Pi-compatible executable name/path; defaults to SUBAGENT_PI_BINARY or pi.")

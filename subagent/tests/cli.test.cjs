@@ -39,6 +39,10 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
    }
    assert.match(plain,/--mode[^\n]*\(Default: "interactive"/);
    assert.match(plain,/--bootstrap/);
+   assert.match(plain,/--tabname/);
+   assert.match(plain,/--tid\b/);
+   assert.doesNotMatch(plain,/--current-terminal-id\b/);
+   assert.doesNotMatch(plain,/--dubbed\b/);
    assert.doesNotMatch(plain,/--keep\b/);
    assert.doesNotMatch(plain,/--init\b/);
    assert.doesNotMatch(plain,/--dissolve[^\n]*\(default false\)/,'--dissolve default must come from Cliffy, not prose');
@@ -46,7 +50,7 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
  });
 }
 for (const args of [
- ['launch'], ['launch','--mode','interactive','--max','0'], ['launch','--mode','bogus','--prompt','test'], ['launch','--keep','--prompt','test'], ['launch','--init','echo hi','--prompt','test'], ['launch','--name','bad name'], ['launch','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
+ ['launch'], ['launch','--mode','interactive','--max','0'], ['launch','--mode','bogus','--prompt','test'], ['launch','--keep','--prompt','test'], ['launch','--dubbed','x','--prompt','test'], ['launch','--init','echo hi','--prompt','test'], ['launch','--name','bad name'], ['launch','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
  ['session','t1'], ['session','t1','--head','nope'], ['session','t1','--head','1.5'],
  ['session','t1','--head','-1'], ['session','t1','--tail','-1'],
  ['session','t1','--tail','1','--format','bogus'],

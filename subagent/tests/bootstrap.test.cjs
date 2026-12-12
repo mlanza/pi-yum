@@ -16,7 +16,7 @@ const shell=resolveInitShell();
 const isPwsh=shell==='pwsh';
 const shellQuote=s=>"'"+s.replaceAll("'",isPwsh?"''":"'\\''")+"'";
 
-test('dubbed prepends one literal command without changing caller init',()=>{
+test('tabname prepends one literal command without changing caller bootstrap',()=>{
  const init=['echo setup'];
  const names=['@Devon','Developer',"O'Brien",'$literal; "quoted"'];
  const result=prependDubbed(init,names);

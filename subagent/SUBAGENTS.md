@@ -42,7 +42,7 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
 #### Parameters
 - `parent?: string`
   - Omit for an unowned peer. Interactive mode uses `hc run --no-parent`, without ownership labels or parent-reporting instructions.
-  - Use `"self"` for an owned child of the current Herdr terminal, or supply a Herdr terminal address/name; Pi session IDs are not terminal addresses. Caller resolution verifies the explicit CLI `--current-terminal-id` first, then `HC_TERMINAL_ID`; without either, only a successful `hc get --json` live-terminal record is accepted. Invalid identities or ambiguous discovery fail rather than selecting another owner.
+  - Use `"self"` for an owned child of the current Herdr terminal, or supply a Herdr terminal address/name; Pi session IDs are not terminal addresses. Caller resolution verifies the explicit CLI `--tid` first, then `HC_TERMINAL_ID`; without either, only a successful `hc get --json` live-terminal record is accepted. Invalid identities or ambiguous discovery fail rather than selecting another owner.
   - Explicit ownership uses `hc run --parent <terminal>` and child/descendant listing follows that terminal relationship.
   - One-shot work still returns output directly and exits; omitted parent records no owner but does not detach the short-lived OS process.
   - Ownership label keys `parentId` and `subagent.parentId` are reserved.
@@ -88,9 +88,9 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - Pi-compatible executable name or path, shared by the extension and CLI (`--harness <executable>`).
   - Defaults to `SUBAGENT_PI_BINARY` when set, otherwise `pi`. An explicit value wins; blank values are rejected.
   - This selects an executable, not a new agent protocol: Pi CLI flags and the startup-extension protocol remain required.
-- `dubbed?: string[]`
-  - Names shown on the Herdr tab, distinct from the stable agent name. Prepends one literal shell-quoted `dubbed` command before other bootstrap commands.
-  - CLI: repeat `--dubbed <name>`. Empty arrays add nothing; blank names are rejected.
+- `tabname?: string[]`
+  - Names shown on the Herdr tab, distinct from the stable agent name.
+  - CLI: repeat `--tabname <name>`. Empty arrays add nothing; blank names are rejected.
 - `bootstrap?: string[]`
   - Ordered shell commands before Pi; environment and cwd changes carry into Pi, including with `dissolve: true`.
   - CLI: repeat `--bootstrap <command>`. Windows PowerShell loads profiles by default; `noProfile: true` / `--no-profile` skips them. Unix uses POSIX sh.

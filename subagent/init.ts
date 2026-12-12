@@ -23,7 +23,7 @@ export function resolveInitShell(): "pwsh" | "bash" | "zsh" | "sh" {
 // Quote names as literal shell arguments, never executable shell text.
 export function prependDubbed(init?: string[], dubbed?: string[]): string[] | undefined {
  if (!dubbed?.length) return init;
- if (dubbed.some(name => !name.trim())) throw new Error("dubbed names must not be blank.");
+ if (dubbed.some(name => !name.trim())) throw new Error("tab names must not be blank.");
  const pwsh = resolveInitShell() === "pwsh";
  const quote = (text: string) => `'${text.replaceAll("'", pwsh ? "''" : "'\\''")}'`;
  return [`dubbed ${dubbed.map(quote).join(" ")}`, ...(init ?? [])];
