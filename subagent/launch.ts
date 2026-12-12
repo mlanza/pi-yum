@@ -4,14 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeCwd } from "./paths.ts";
-import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "./station.ts";
+import { presentTerminal, requireHerdrWindow, withStationLock } from "./station.ts";
 import { resolveCurrentTerminalAddress, resolveTerminalRecord, formatDisplayPath } from "./subagent-core.ts";
 import { prependDubbed, withInit } from "./init.ts";
 import { buildHarnessArgs, resolveHarness, type ThinkingLevel, validateShellOptions } from "./harness.ts";
 import { waitForStartupAck } from "./startup-ack.ts";
 
 export type LaunchOptions = {
- max?: number; parent?: string; name?: string; cwd?: string; prompt?: string;
+ parent?: string; name?: string; cwd?: string; prompt?: string;
  submit?: boolean; keep?: boolean; background?: boolean; labels?: Record<string, string>;
  piBinary?: string; harness?: string; model?: string; thinking?: ThinkingLevel; terms?: string[]; args?: string[]; dissolve?: boolean; currentTerminalId?: string; init?: string[]; dubbed?: string[]; noProfile?: boolean;
 };
@@ -60,7 +60,6 @@ export async function launchSubagent(input: LaunchOptions) {
  const labels = { ...input.labels };
  for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
  return await withStationLock(cwd, async () => {
-  await checkCapacity(cwd, input.max);
   if (!input.background) await requireHerdrWindow();
   const folder = await mkdtemp(path.join(os.tmpdir(), "subagent-launch-"));
   const promptFile = path.join(folder, "prompt.md");

@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const ts = require('../../node_modules/typescript');
 
-const CHECKPOINTS = ['filters', 'launch', 'presentation', 'capacity', 'prompt', 'workspace'];
+const CHECKPOINTS = ['filters', 'launch', 'presentation', 'prompt', 'workspace'];
 const START_CHECKPOINT = process.env.SUBAGENT_TEST_START?.trim();
 function checkpoint(name, title, fn) {
  if (!START_CHECKPOINT) return test(title, fn);
@@ -307,35 +307,20 @@ checkpoint('presentation', 'unconfirmed pane is an error, not a successful visib
  const h = harness({missingPane:true}); await assert.rejects(launch(h), /did not confirm its pane/);
  assert.ok(!h.calls.some(a => a[0] === 'keys'));
 });
-checkpoint('capacity', 'max reached: reject before launch, list agents and direct reuse', async () => {
+checkpoint('launch', 'occupied cwd: no capacity limit, another agent still launches', async () => {
  const h = harness({records:[{address:'t1',name:'existing',state:'live',cwd:process.cwd(),argv:['pi']}]});
- await assert.rejects(launch(h,{max:1}), /AGENT_LIMIT_REACHED.*message.*existing/);
- assert.ok(!h.calls.some(a => a[0] === 'run'));
+ await launch(h);
+ assert.ok(h.calls.some(a => a[0] === 'run'));
 });
-checkpoint('capacity', 'cwd normalization is shared by capacity, space reuse and list output', async () => {
+checkpoint('workspace', 'cwd normalization is shared by space reuse and list output', async () => {
  const cwd=process.cwd();
  const variant=cwd.replaceAll('\\','/')+'/./';
  const occupied=harness({records:[{address:'t1',state:'live',cwd:variant,argv:['pi']}]});
- await assert.rejects(launch(occupied),/AGENT_LIMIT_REACHED/);
  const listed=await occupied.core.listSubagents({});
  assert.equal(listed.records[0].cwd,require('node:path').resolve(cwd));
  const reusable=harness({spaceFolder:variant});
  await launch(reusable);
  assert.ok(!reusable.calls.some(a=>a[1]==='space.new'));
-});
-checkpoint('capacity', 'capacity ignores finished agents and other cwd', async () => {
- const h = harness({records:[{address:'t1',state:'finished',cwd:process.cwd(),argv:['pi']},{address:'t2',state:'live',cwd:require('node:path').resolve('../cmds'),argv:['pi']}]});
- await launch(h,{max:1});
-});
-checkpoint('capacity', 'omitted max defaults to 1 and rejects an occupied cwd', async () => {
- const h = harness({records:[{address:'t1',name:'existing',state:'live',cwd:process.cwd(),argv:['pi']}]});
- await assert.rejects(launch(h), /AGENT_LIMIT_REACHED.*max 1/);
- assert.ok(!h.calls.some(a => a[0] === 'run'));
-});
-checkpoint('capacity', 'explicit larger max allows another agent', async () => {
- const h = harness({records:[{address:'t1',name:'existing',state:'live',cwd:process.cwd(),argv:['pi']}]});
- await launch(h,{max:2});
- assert.ok(h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('prompt', 'submit omitted defaults to native Pi submission', async () => {
  const h = harness(); await launch(h);
@@ -365,9 +350,6 @@ checkpoint('prompt', 'submission requires a nonblank prompt even for persistent 
 checkpoint('prompt', 'submit false requires a persistent worker', async () => {
  const h = harness(); await assert.rejects(launch(h,{keep:false,submit:false}), /requires keep=true/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));
-});
-checkpoint('prompt', 'invalid max rejected', async () => {
- await assert.rejects(launch(harness(),{max:0}), /positive integer/);
 });
 checkpoint('prompt', 'visible one-shot is registered in core and presented', async () => {
  const h=harness(); const result=await launch(h,{keep:false});

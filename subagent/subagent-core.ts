@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { checkCapacity, presentTerminal, requireHerdrWindow, setTerminalVisibility, visibleTerminalIds, withStationLock } from "./station.ts";
+import { presentTerminal, requireHerdrWindow, setTerminalVisibility, visibleTerminalIds, withStationLock } from "./station.ts";
 import { readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import { displayCwd, normalizeCwd, sameCwd } from "./paths.ts";
@@ -924,7 +924,6 @@ export async function killSubagent(id: string, options: { reason?: string } = {}
 }
 
 export async function launchKeepSubagent(input: {
-	max?: number;
 	name: string;
 	prompt: string;
 	cwd?: string;
@@ -934,7 +933,6 @@ export async function launchKeepSubagent(input: {
 }) {
 	const cwd = normalizeCwd(input.cwd?.trim() || process.cwd());
 	return await withStationLock(cwd, async () => {
-	await checkCapacity(cwd, input.max);
 	if (!input.background) await requireHerdrWindow();
 	const command = process.env.HERDR_HC_BINARY?.trim() || "hc";
 	const args = [

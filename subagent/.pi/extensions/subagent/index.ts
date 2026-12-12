@@ -17,7 +17,7 @@ import {
 	sessionSubagent as coreSessionSubagent,
 } from "../../../subagent-core.ts";
 
-import { checkCapacity, presentTerminal, requireHerdrWindow, withStationLock } from "../../../station.ts";
+import { presentTerminal, requireHerdrWindow, withStationLock } from "../../../station.ts";
 import { prependDubbed, withInit } from "../../../init.ts";
 import { buildHarnessArgs, resolveHarness, THINKING_LEVELS, validateShellOptions } from "../../../harness.ts";
 import { waitForStartupAck } from "../../../startup-ack.ts";
@@ -692,7 +692,6 @@ export default function (pi: ExtensionAPI) {
 			"Use subagent to run work in Herdr App, not the herdr CLI/TUI.",
 		],
 		parameters: Type.Object({
-			max: Type.Optional(Type.Integer({ minimum: 1, description: "Maximum active agents allowed in the resolved cwd. If already reached, reject and message an existing agent instead. Defaults to 1 when omitted." })),
 			parent: Type.Optional(Type.String({ description: "Owner: self or a Herdr terminal address/name (not a Pi session ID). Omit for an unowned peer." })),
 			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
@@ -725,7 +724,6 @@ export default function (pi: ExtensionAPI) {
 
 			const cwd = normalizeCwd(params.cwd ?? ".", ctx.cwd);
 			return await withStationLock(cwd, async () => {
-			await checkCapacity(cwd, params.max);
 			const name = params.name?.trim() || makeDisplayName(params.prompt ?? "subagent");
 			if (params.parent !== undefined && !params.parent.trim()) throw new Error("parent must be self or a Herdr terminal reference; omit it for a peer.");
 			const parentId = params.parent === undefined ? undefined

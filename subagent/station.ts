@@ -44,7 +44,7 @@ export async function setTerminalVisibility(terminal: string, visible: boolean):
  throw new Error(`Herdr App did not confirm terminal ${terminal} is ${visible ? "visible" : "hidden"}.`);
 }
 
-// A filesystem lock prevents two Pi processes from both admitting the last slot.
+// A filesystem lock serializes launches from Pi processes sharing a cwd.
 export async function withStationLock<T>(cwd: string, run: () => Promise<T>): Promise<T> {
  const lock = path.join(os.tmpdir(), `pi-subagent-station-${createHash("sha256").update(key(cwd)).digest("hex")}.lock`);
  const started = Date.now();
@@ -52,25 +52,11 @@ export async function withStationLock<T>(cwd: string, run: () => Promise<T>): Pr
   try { await mkdir(lock); break; }
   catch (error) {
    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-   if (Date.now() - started > 30_000) throw new Error(`Agent station ${cwd} is busy. Retry or message an existing agent. If a launcher crashed, inspect the stale lock ${lock}.`);
+   if (Date.now() - started > 30_000) throw new Error(`Agent station ${cwd} is busy. Retry. If a launcher crashed, inspect the stale lock ${lock}.`);
    await new Promise(resolve => setTimeout(resolve, 100));
   }
  }
  try { return await run(); } finally { await rm(lock, { recursive: true, force: true }); }
-}
-
-export async function checkCapacity(cwd: string, max = 1): Promise<void> {
- if (!Number.isSafeInteger(max) || max < 1) throw new Error("max must be a positive integer.");
- const listed = await hc(["ls", "--json"]);
- const agents = [];
- for (const summary of listed.terminals ?? listed) {
-  const record = await hc(["get", "--json", summary.address]);
-  const actualCwd = record.foreground?.cwd ?? record.cwd;
-  if (record.state === "finished" || typeof actualCwd !== "string" || key(actualCwd) !== key(cwd)) continue;
-  const argv = [...(record.argv ?? []), ...(record.foreground?.argv ?? []), record.agent ?? ""];
-  if (record.labels?.["subagent.mode"] || argv.some((arg: string) => /(^|[\\/])pi(?:\.exe|\.cmd)?$|pi-launcher\.js/.test(arg))) agents.push(record);
- }
- if (agents.length >= max) throw new Error(`AGENT_LIMIT_REACHED: ${cwd} already has ${agents.length} active agents (max ${max}). Do not launch another; message one of the existing agents through intercom instead: ${agents.map((a: any) => `${a.name ?? a.address} (${a.address})`).join(", ")}.`);
 }
 
 function findPane(snapshot: any, terminal: string): string | undefined {

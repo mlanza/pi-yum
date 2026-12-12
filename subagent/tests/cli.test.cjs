@@ -31,6 +31,7 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
    assert.match(plain,/--model/);
    assert.match(plain,/--thinking/);
    assert.match(plain,/--term/);
+   assert.doesNotMatch(plain,/--max\b/);
   }
  });
 }
