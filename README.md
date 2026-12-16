@@ -19,9 +19,11 @@ Current ported extensions:
 
 - `file-watcher.js` — watch a directory and wake on file changes
 - `tldr.ts` — summarize long assistant replies into a compact follow-up message
+- `tell.js` — preload session statements with `/tell <text>` without waking the agent
 
 ## Docs
 
+- [`tell.md`](./tell.md)
 - [`file-watcher.md`](./file-watcher.md)
 - [`tldr.md`](./tldr.md)
 - [`pi-read-tracker.md`](./pi-read-tracker.md)

@@ -9,6 +9,7 @@
     }
   ],
   "extensions": [
-    "../file-watcher.js"
+    "../file-watcher.js",
+    "../tell.js"
   ]
 }
