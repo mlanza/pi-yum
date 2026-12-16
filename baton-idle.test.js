@@ -1,8 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installIdleBaton } from './baton-idle.js';
+import { loadBatonConfig } from './baton-config.js';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const fixtureDir = mkdtempSync(join(tmpdir(), 'baton-idle-test-'));
+process.on('exit', () => rmSync(fixtureDir, { recursive: true, force: true }));
+let fixtureId = 0;
 
 function harness(flags = { 'baton-tokens': '60000' }, initialUsage = { tokens: 40000, percent: 4.4 }) {
+  const config = join(fixtureDir, `${++fixtureId}.toml`);
+  const percent = Number(flags['baton-percent']), tokens = Number(flags['baton-tokens']);
+  writeFileSync(config, flags.toml ?? `idle = ${Number(flags['baton-idle'] ?? 30)}\n[warn]\n` +
+    (percent ? `percent = ${percent * .9}\n` : '') + (tokens ? `tokens = ${tokens * .9}\n` : '') +
+    '[interrupt]\n' + (percent ? `percent = ${percent * .95}\n` : '') + (tokens ? `tokens = ${tokens * .95}\n` : ''));
   const events = new Map(), timers = new Map(), sent = [], notices = [], shortcuts = new Map(), entries = [];
   let id = 0, raw, busy = false, editor = '', usage = initialUsage;
   const ctx = {
@@ -14,12 +26,12 @@ function harness(flags = { 'baton-tokens': '60000' }, initialUsage = { tokens: 4
       onTerminalInput: handler => { raw = handler; return () => { raw = undefined; }; } },
   };
   const idleBaton = installIdleBaton({
-    registerFlag() {}, getFlag: name => flags[name],
+    registerFlag() {}, getFlag: name => name === 'baton-config' ? config : undefined,
     registerShortcut: (key, options) => shortcuts.set(key, options.handler),
     appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }),
     on: (name, handler) => events.set(name, handler),
     sendUserMessage: (...args) => sent.push(args),
-  }, { setTimer: (fn, ms) => { timers.set(++id, { fn, ms }); return id; }, clearTimer: id => timers.delete(id) });
+  }, { config: loadBatonConfig(config, process.cwd(), fixtureDir), setTimer: (fn, ms) => { timers.set(++id, { fn, ms }); return id; }, clearTimer: id => timers.delete(id) });
   const emit = (name, event = {}) => events.get(name)?.(event, ctx);
   const tick = () => { const [key, timer] = timers.entries().next().value; timers.delete(key); timer.fn(); return timer.ms; };
   emit('session_start');
@@ -28,13 +40,34 @@ function harness(flags = { 'baton-tokens': '60000' }, initialUsage = { tokens: 4
     set busy(value) { busy = value; }, set editor(value) { editor = value; }, set usage(value) { usage = value; } };
 }
 
+test('direct warn and interrupt thresholds have no implicit margin', () => {
+  const h = harness({ toml: '[warn]\npercent = 72\n[interrupt]\npercent = 76' }, { percent: 72, tokens: 0 });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.tick(), 30000);
+  h.usage = { percent: 73, tokens: 0 };
+  h.emit('agent_settled');
+  assert.equal(h.tick(), 10000);
+  assert.equal(h.sent.length, 1);
+  h.usage = { percent: 77, tokens: 0 };
+  h.emit('agent_settled');
+  assert.equal(h.sent.length, 1);
+});
+
+test('interrupt-only config watches and stops without warning or passing', () => {
+  const h = harness({ toml: '[interrupt]\ntokens = 1000' }, { tokens: 1001, percent: null });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.sent.length, 0);
+  assert.match(h.notices.at(-1), /hard stop reached/);
+});
+
 test('idle warning, visible completed summary, then command dispatch', () => {
   const h = harness();
   assert.equal(h.timers.size, 0);
   h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
   h.usage = { tokens: 55000, percent: 55 };
   assert.equal(h.tick(), 30000);
-  assert.equal(h.notices.length, 2);
+  assert.equal(h.notices.length, 3);
   assert.equal(h.notices.at(-1), 'Passing baton in 10 seconds.  Press Esc to cancel, /baton:disable to disable.');
   assert.equal(h.tick(), 10000);
   assert.match(h.sent[0][0], /exactly one/);
@@ -49,11 +82,11 @@ test('idle warning, visible completed summary, then command dispatch', () => {
 test('startup warning describes idle time and only configured triggers', () => {
   assert.equal(harness({}).notices.length, 0);
   const tokens = harness().notices[0];
-  assert.equal(tokens, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 60000 tokens.');
+  assert.equal(tokens, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 54000 tokens.');
   const percent = harness({ 'baton-percent': '60', 'baton-idle': '5' }).notices[0];
-  assert.equal(percent, '⚠️ Baton will pass automatically after about 5 seconds of idleness if context > 60%.');
+  assert.equal(percent, '⚠️ Baton will pass automatically after about 5 seconds of idleness if context > 54%.');
   const both = harness({ 'baton-percent': '60', 'baton-tokens': '60000' }).notices[0];
-  assert.equal(both, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 60% or > 60000 tokens.');
+  assert.equal(both, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 54% or > 54000 tokens.');
 });
 
 test('interrupt margin skips the idle wait and starts the warning immediately', () => {
@@ -129,7 +162,7 @@ test('no thresholds means no watching; percent works independently', () => {
   const enabled = harness({ 'baton-percent': '6', 'baton-idle': '2' }, { percent: 5.0, tokens: 50000 });
   enabled.emit('input', { source: 'interactive' }); enabled.emit('agent_settled');
   enabled.usage = { percent: 5.6, tokens: 50000 };
-  assert.equal(enabled.tick(), 2000); assert.equal(enabled.notices.length, 2);
+  assert.equal(enabled.tick(), 2000); assert.equal(enabled.notices.length, 3);
 });
 
 test('Space outside countdown passes through and does not disable watching', () => {

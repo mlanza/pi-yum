@@ -2,15 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+const fixtureDir = mkdtempSync(join(tmpdir(), 'baton-test-'));
+process.on('exit', () => rmSync(fixtureDir, { recursive: true, force: true }));
+let fixtureId = 0;
 // Pi supplies typebox at runtime. Stub only schema constructors for these
 // lifecycle tests so they also run outside the harness without host packages.
 const source = (await readFile(new URL('./baton.js', import.meta.url), 'utf8'))
   .replace('"./baton-idle.js"', JSON.stringify(new URL('./baton-idle.js', import.meta.url).href))
+  .replace('"./baton-config.js"', JSON.stringify(new URL('./baton-config.js', import.meta.url).href))
   .replace('import { Type } from "typebox";',
     'const Type = { Object: x => x, Optional: x => x, Boolean: x => x, String: x => x };');
 const { default: extension } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 function harness(flags = {}) {
+  if (flags['baton-file'] || flags['baton-pass-file']) {
+    const path = join(fixtureDir, `${++fixtureId}.toml`);
+    writeFileSync(path, Object.entries(flags).map(([key, value]) => `${key === 'baton-file' ? 'preamble-file' : 'pass-file'} = ${JSON.stringify(valueURL(value))}`).join('\n'));
+    flags = { 'baton-config': path };
+  }
   const commands = new Map(), events = new Map(), tools = new Map(), sent = [];
   let tool, editor, kickoff, parent, staged, stageOptions;
   const banners = [];
@@ -50,6 +62,8 @@ function harness(flags = {}) {
   return { commands, events, tools, sent, banners, ctx, get tool() { return tool; },
     get staged() { return staged; }, get stageOptions() { return stageOptions; }, get editor() { return editor; }, get kickoff() { return kickoff; }, get parent() { return parent; } };
 }
+
+function valueURL(value) { return resolve(process.cwd(), value); }
 
 for (const [params, submit] of [
   [{}, true], [{ addendum: 'Continue' }, true],

@@ -22,6 +22,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { installIdleBaton } from "./baton-idle.js";
+import { loadBatonConfig } from "./baton-config.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -143,16 +144,22 @@ function assistantContentToText(content) {
  * @param {import("@earendil-works/pi-coding-agent").ExtensionAPI} pi
  */
 export default function (pi) {
-  const idleBaton = installIdleBaton(pi);
-  pi.registerFlag("baton-file", {
+  pi.registerFlag("baton-config", {
     type: "string",
-    description: "File whose contents are prepended to each baton handoff",
+    description: "Path to baton.toml configuration",
   });
-
-  pi.registerFlag("baton-pass-file", {
-    type: "string",
-    description: "File whose contents replace the /baton pass preparation request",
+  // Composition root: only this boundary knows where configuration comes from.
+  // Idle lifecycle receives resolved values, never paths, flags, or a loader.
+  const resolvedConfig = { idle: 30, warn: { enabled: true }, interrupt: { enabled: true } };
+  pi.on("session_start", (_event, ctx) => {
+    try {
+      Object.assign(resolvedConfig, loadBatonConfig(pi.getFlag("baton-config"), ctx.cwd));
+    } catch (error) {
+      Object.assign(resolvedConfig, { idle: 30, warn: { enabled: false }, interrupt: { enabled: false } });
+      ctx.ui.notify(`Invalid baton config: ${error.message}`, "error");
+    }
   });
+  const idleBaton = installIdleBaton(pi, { config: resolvedConfig });
 
   // Keep this alongside baton so existing extension registrations load it.
   pi.registerTool({
@@ -238,9 +245,10 @@ export default function (pi) {
     /** @param {string} args @param {import("@earendil-works/pi-coding-agent").ExtensionCommandContext} ctx */
     handler: async (args, ctx) => {
       const startTs = performance.now();
-      let mode, addendum, pass;
+      let mode, addendum, pass, config;
       try {
         ({ mode, addendum, pass } = parseCommand(args));
+        config = loadBatonConfig(pi.getFlag("baton-config"), ctx.cwd);
       } catch (error) {
         ctx.ui.notify(error.message, "error");
         return;
@@ -258,13 +266,13 @@ export default function (pi) {
 
       if (pass) {
         let request = DEFAULT_PASS_REQUEST;
-        const passFile = pi.getFlag("baton-pass-file");
+        const passFile = config["pass-file"];
         if (passFile) {
           try {
             request = (await readFile(resolve(ctx.cwd, passFile), "utf8")).trim();
             if (!request) throw new Error("preparation request is empty");
           } catch (error) {
-            ctx.ui.notify(`Cannot baton: unable to read --baton-pass-file: ${error.message}`, "error");
+            ctx.ui.notify(`Cannot baton: unable to read pass-file: ${error.message}`, "error");
             return;
           }
         }
@@ -301,13 +309,13 @@ export default function (pi) {
       // 3. Extract the last assistant content as plain text.
       const lastText = assistantContentToText(lastAssistant.content);
       let prefix = "";
-      const batonFile = pi.getFlag("baton-file");
+      const batonFile = config["preamble-file"];
       if (batonFile) {
         try {
           const contents = await readFile(resolve(ctx.cwd, batonFile), "utf8");
           prefix = contents.trimEnd() + "\n\n";
         } catch (error) {
-          ctx.ui.notify(`Cannot baton: unable to read --baton-file: ${error.message}`, "error");
+          ctx.ui.notify(`Cannot baton: unable to read preamble-file: ${error.message}`, "error");
           return;
         }
       }

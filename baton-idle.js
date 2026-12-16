@@ -1,14 +1,8 @@
 // Automatic baton lifecycle. Session replacement remains in the /baton command.
-export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  for (const [name, description, defaultValue] of [
-    ['baton-idle', 'Idle seconds before checking automatic baton thresholds (default 30)', '30'],
-    ['baton-percent', 'Automatically baton when context percentage exceeds this value', undefined],
-    ['baton-tokens', 'Automatically baton when context tokens exceed this value', undefined],
-    ['baton-interrupt-percent', 'Margin before the baton threshold is interrupted (default 10)', '10'],
-  ]) pi.registerFlag(name, { type: 'string', description, ...(defaultValue === undefined ? {} : { default: defaultValue }) });
+export function installIdleBaton(pi, { config = { idle: 30, warn: { enabled: true }, interrupt: { enabled: true } }, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
 
   let ctx, timer, unsubscribe, armed = false, phase = 'idle', generation = 0;
-  let idleSeconds = 30, percent, tokens, interruptPercent = 10, summary, summaryFailed = false, disabled = false;
+  let idleSeconds = 30, percent, tokens, hardPercent, hardTokens, summary, summaryFailed = false, disabled = false;
   function setDisabled(context = ctx, value) {
     ctx = context;
     const summarizing = phase === 'summary';
@@ -23,8 +17,9 @@ export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clear
     if (summarizing && value) ctx.abort();
   }
   function disable(context = ctx) { setDisabled(context, true); }
+  function watching() { return [percent, tokens, hardPercent, hardTokens].some(value => value !== undefined); }
   function enable(context = ctx) {
-    if (percent === undefined && tokens === undefined) return;
+    if (!watching()) return;
     setDisabled(context, false);
   }
   function clear() { if (timer !== undefined) clearTimer(timer); timer = undefined; }
@@ -36,13 +31,6 @@ export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clear
     cancel();
     if (active) ctx?.ui.notify('Automatic baton cancelled.', 'info');
   }
-  function numberFlag(name, fallback) {
-    const value = pi.getFlag(name);
-    if (value === undefined || value === '') return fallback;
-    const n = Number(value);
-    if (!Number.isFinite(n) || n <= 0) throw new Error(`--${name} must be a positive number`);
-    return n;
-  }
   function ready() {
     return ctx && ctx.isIdle() && !ctx.hasPendingMessages() &&
       !ctx.ui.getEditorText?.().trim();
@@ -50,22 +38,21 @@ export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clear
   function usage() {
     return ctx?.getContextUsage?.();
   }
-  function exceeds(limit, value, marginPercent) {
-    return value !== null && value > limit * (1 - marginPercent / 100);
+  function exceeds(limit, value) {
+    return limit !== undefined && value != null && value > limit;
   }
   function softExceeded() {
     const current = usage();
-    return current && ((percent !== undefined && exceeds(percent, current.percent, interruptPercent)) ||
-      (tokens !== undefined && exceeds(tokens, current.tokens, interruptPercent)));
+    return current && ((percent !== undefined && exceeds(percent, current.percent)) ||
+      (tokens !== undefined && exceeds(tokens, current.tokens)));
   }
   function hardExceeded() {
     const current = usage();
-    return current && ((percent !== undefined && exceeds(percent, current.percent, interruptPercent / 2)) ||
-      (tokens !== undefined && exceeds(tokens, current.tokens, interruptPercent / 2)));
+    return current && (exceeds(hardPercent, current.percent) || exceeds(hardTokens, current.tokens));
   }
   function schedule() {
     clear();
-    if (!armed || phase !== 'idle' || (percent === undefined && tokens === undefined)) return;
+    if (!armed || phase !== 'idle' || !watching()) return;
     timer = setTimer(check, idleSeconds * 1000);
     timer?.unref?.();
   }
@@ -112,16 +99,22 @@ export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clear
       entry.data?.sessionId === context.sessionManager.getSessionId());
     disabled = marker?.customType === 'baton-idle-disabled';
     try {
-      idleSeconds = numberFlag('baton-idle', 30);
-      percent = numberFlag('baton-percent'); tokens = numberFlag('baton-tokens');
-      interruptPercent = numberFlag('baton-interrupt-percent', 10);
-    } catch (error) { percent = tokens = undefined; interruptPercent = 10; ctx.ui.notify(error.message, 'error'); }
+      idleSeconds = config.idle;
+      percent = config.warn.enabled ? config.warn.percent : undefined;
+      tokens = config.warn.enabled ? config.warn.tokens : undefined;
+      hardPercent = config.interrupt.enabled ? config.interrupt.percent : undefined;
+      hardTokens = config.interrupt.enabled ? config.interrupt.tokens : undefined;
+    } catch (error) { percent = tokens = hardPercent = hardTokens = undefined; ctx.ui.notify(`Invalid baton config: ${error.message}`, 'error'); }
     if (!disabled && (percent !== undefined || tokens !== undefined)) {
       const triggers = [
         percent === undefined ? undefined : `> ${percent}%`,
         tokens === undefined ? undefined : `> ${tokens} tokens`,
       ].filter(Boolean).join(' or ');
       ctx.ui.notify(`⚠️ Baton will pass automatically after about ${idleSeconds} seconds of idleness if context ${triggers}.`, 'info');
+    }
+    if (!disabled && (hardPercent !== undefined || hardTokens !== undefined)) {
+      const limits = [hardPercent === undefined ? undefined : `> ${hardPercent}%`, hardTokens === undefined ? undefined : `> ${hardTokens} tokens`].filter(Boolean).join(' or ');
+      ctx.ui.notify(`⚠️ Automatic baton will hard stop if context ${limits}.`, 'info');
     }
     // No watching until an actual human prompt. Raw typing cancels a grace period;
     // only a submitted human input event rearms it.
@@ -137,7 +130,7 @@ export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clear
   pi.on('session_shutdown', () => { ignoreNextAbortedSettle = false; cancel(); unsubscribe?.(); unsubscribe = undefined; ctx = undefined; });
   pi.on('input', (event, context) => {
     if (event.source === 'extension') return;
-    cancel(); ctx = context; armed = !disabled && (percent !== undefined || tokens !== undefined);
+    cancel(); ctx = context; armed = !disabled && watching();
   });
   pi.on('agent_start', () => { clear(); if (phase === 'warning') cancel(); });
   pi.on('tool_call', () => {
@@ -158,6 +151,7 @@ export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clear
       if (ignoreNextAbortedSettle) { ignoreNextAbortedSettle = false; return; }
       cancelWithNotice(); return;
     }
+    if (armed && hardExceeded()) { hardStop(); return; }
     if (phase === 'summary') {
       const pass = summary && !summaryFailed && ready();
       cancel();
