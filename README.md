@@ -23,6 +23,7 @@ Current ported extensions:
 
 ## Docs
 
+- [`baton.md`](./baton.md)
 - [`tell.md`](./tell.md)
 - [`file-watcher.md`](./file-watcher.md)
 - [`tldr.md`](./tldr.md)

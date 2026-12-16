@@ -41,7 +41,7 @@ test('idle warning, visible completed summary, then command dispatch', () => {
   h.emit('message_end', { message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Summary' }] } });
   assert.equal(h.sent.length, 1);
   h.emit('agent_settled');
-  assert.match(h.sent[1][0], /^\/baton --submit Continue from this handoff\./);
+  assert.match(h.sent[1][0], /^\/baton -m submit Continue from this handoff\./);
   assert.deepEqual(h.sent[1][1], { expandPromptTemplates: true });
   assert.equal(h.timers.size, 0);
 });

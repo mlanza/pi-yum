@@ -12,7 +12,7 @@ const { default: extension } = await import(`data:text/javascript;base64,${Buffe
 
 function harness(flags = {}) {
   const commands = new Map(), events = new Map(), tools = new Map(), sent = [];
-  let tool, editor, kickoff, parent;
+  let tool, editor, kickoff, parent, staged, stageOptions;
   extension({
     registerFlag() {},
     appendEntry() {},
@@ -38,6 +38,7 @@ function harness(flags = {}) {
     newSession: async options => {
       parent = options.parentSession;
       await options.withSession({
+        sendMessage: async (message, options) => { staged = message.content; stageOptions = options; assert.equal(message.display, true); },
         sendUserMessage: async text => { kickoff = text; },
         ui: { setEditorText: text => { editor = text; }, notify() {} },
       });
@@ -45,12 +46,12 @@ function harness(flags = {}) {
     },
   };
   return { commands, events, tools, sent, ctx, get tool() { return tool; },
-    get editor() { return editor; }, get kickoff() { return kickoff; }, get parent() { return parent; } };
+    get staged() { return staged; }, get stageOptions() { return stageOptions; }, get editor() { return editor; }, get kickoff() { return kickoff; }, get parent() { return parent; } };
 }
 
 for (const [params, submit] of [
-  [{}, false], [{ addendum: 'Continue' }, true],
-  [{ addendum: 'Continue', submit: false }, false], [{ submit: true }, true],
+  [{}, true], [{ addendum: 'Continue' }, true],
+  [{ addendum: 'Continue', mode: 'edit' }, false], [{ mode: 'submit' }, true],
 ]) {
   test(`tool handoff ${JSON.stringify(params)}`, async () => {
     const h = harness();
@@ -72,7 +73,7 @@ for (const [params, submit] of [
   });
 }
 
-for (const args of ['', '--submit']) test(`baton-file prepends contents (${args || 'editable'})`, async () => {
+for (const args of ['-m edit', '-m submit']) test(`baton-file prepends contents (${args || 'editable'})`, async () => {
   const file = fileURLToPath(new URL('./baton-idle.md', import.meta.url));
   const contents = await readFile(file, 'utf8');
   const h = harness({ 'baton-file': file });
@@ -83,7 +84,7 @@ for (const args of ['', '--submit']) test(`baton-file prepends contents (${args 
 
 test('unreadable baton-file prevents session replacement', async () => {
   const h = harness({ 'baton-file': './missing-baton-file.md' });
-  await h.commands.get('baton').handler('--submit', h.ctx);
+  await h.commands.get('baton').handler('-m submit', h.ctx);
   assert.equal(h.parent, undefined);
 });
 
@@ -112,7 +113,50 @@ test('aborted run cancels pending handoff', async () => {
   assert.equal(h.sent.length, 0);
 });
 
-for (const [args, submit] of [['', false], ['Continue', true], ['--no-submit Continue', false], ['--submit', true]]) {
+for (const [args, mode] of [['', 'stage'], ['Continue', 'stage'], ['--mode stage Continue', 'stage'], ['-m stage Continue', 'stage']]) {
+  test(`quiet stage: ${args}`, async () => {
+    const h = harness();
+    await h.commands.get('baton').handler(args, h.ctx);
+    assert.match(h.staged, /Handoff summary/);
+    assert.deepEqual(h.stageOptions, { triggerTurn: false });
+    assert.equal(h.editor, undefined);
+    assert.equal(h.kickoff, undefined);
+  });
+}
+
+for (const args of ['--mode invalid', '-m invalid', '--mode', '-m', '--submit', '--no-submit', '--mode=stage']) {
+  test(`reject invalid arguments: ${args}`, async () => {
+    const h = harness();
+    let notified = false;
+    h.ctx.ui.notify = message => { notified = true; assert.match(message, /Usage:/); };
+    h.ctx.waitForIdle = () => assert.fail('Validate before waiting or replacing');
+    await h.commands.get('baton').handler(args, h.ctx);
+    assert.equal(notified, true);
+    assert.equal(h.parent, undefined);
+  });
+}
+
+test('invalid tool mode does not schedule handoff', async () => {
+  const h = harness();
+  const result = await h.tool.execute('id', { mode: 'invalid' }, undefined, undefined, h.ctx);
+  assert.equal(result.isError, true);
+  h.events.get('agent_settled')({ aborted: false });
+  assert.equal(h.sent.length, 0);
+});
+
+for (const mode of ['stage', 'edit', 'submit']) {
+  test(`long multiline addendum preserved: ${mode}`, async () => {
+    const h = harness();
+    const addendum = 'A'.repeat(2000) + '\nSecond line.';
+    await h.tool.execute('id', { mode, addendum }, undefined, undefined, h.ctx);
+    h.events.get('agent_settled')({ aborted: false });
+    await h.commands.get('baton').handler(h.sent[0][0].slice('/baton '.length), h.ctx);
+    assert.ok((h.staged ?? h.editor ?? h.kickoff).endsWith(addendum));
+    if (mode === 'stage') assert.deepEqual(h.stageOptions, { triggerTurn: false });
+  });
+}
+
+for (const [args, submit] of [['-m edit', false], ['-m submit Continue', true], ['--mode edit Continue', false], ['--mode submit', true]]) {
   test(`slash command ${args}`, async () => {
     const h = harness();
     await h.commands.get('baton').handler(args, h.ctx);

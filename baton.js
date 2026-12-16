@@ -6,13 +6,12 @@
  * with an addendum.
  *
  * Usage:
- *   /baton                     → new session with last response, waits for input
- *   /baton now summarize       → new session + auto-trigger with addendum
- *   tools.baton({})                          → same as /baton
- *   tools.baton({ addendum: "Continue…" })  → same as /baton <addendum>
- *   tools.baton({ addendum: "Continue…", submit: false }) → editable handoff
- *   /baton --no-submit Continue… → editable handoff with addendum
- *   /baton --submit             → submit carried context without addendum
+ *   /baton [addendum]                 → store context quietly in a fresh session
+ *   /baton --mode stage [addendum]    → explicit quiet staging
+ *   /baton -m edit [addendum]         → editable handoff
+ *   /baton -m submit [addendum]       → act immediately
+ *   tools.baton({})                   → submit immediately (tool default)
+ *   tools.baton({ mode: "stage", addendum: "Continue…" }) → quiet staging
  *
  * Based on PRD: leap-prd.md (s/baton/leap)
  * Document version: 1.0.0
@@ -28,7 +27,20 @@ import { installIdleBaton } from "./baton-idle.js";
 // Constants
 // ---------------------------------------------------------------------------
 
-const MAX_ADDENDUM_LENGTH = 500;
+const MODES = ["stage", "edit", "submit"];
+const MODE_USAGE = "Usage: /baton [--mode stage|edit|submit | -m stage|edit|submit] [addendum]";
+
+function parseCommand(args) {
+  let addendum = (args ?? "").trim();
+  let mode = "stage";
+  if (addendum.startsWith("-")) {
+    const match = addendum.match(/^(?:--mode|-m)\s+(\S+)(?:\s+|$)/);
+    if (!match || !MODES.includes(match[1])) throw new Error(MODE_USAGE);
+    mode = match[1];
+    addendum = addendum.slice(match[0].length).trim();
+  }
+  return { mode, addendum };
+}
 
 // ---------------------------------------------------------------------------
 // Debug logging
@@ -185,16 +197,18 @@ export default function (pi) {
   pi.registerCommand("baton", {
     description:
       "Restart the session with the last assistant response carried forward. " +
-      "Optionally append an addendum. Use --no-submit to edit first or --submit to act immediately. Use /baton:disable or /baton:enable to control automatic baton for this session.",
+      "Optionally append an addendum. Use --mode or -m with stage (default), edit, or submit. Use /baton:disable or /baton:enable to control automatic baton for this session.",
 
     /** @param {string} args @param {import("@earendil-works/pi-coding-agent").ExtensionCommandContext} ctx */
     handler: async (args, ctx) => {
       const startTs = performance.now();
-      let addendum = (args ?? "").trim();
-      const flag = addendum.match(/^--(no-submit|submit)(?:\s+|$)/);
-      if (flag) addendum = addendum.slice(flag[0].length).trim();
-      const submit = flag ? flag[1] === "submit" : Boolean(addendum);
-      const truncatedAddendum = addendum.slice(0, MAX_ADDENDUM_LENGTH);
+      let mode, addendum;
+      try {
+        ({ mode, addendum } = parseCommand(args));
+      } catch (error) {
+        ctx.ui.notify(error.message, "error");
+        return;
+      }
 
       // 1. Wait for the agent to finish if it's still working.
       if (typeof ctx.waitForIdle === "function") {
@@ -235,7 +249,7 @@ export default function (pi) {
       }
 
       // 4. Start a fresh session.
-      //    Submit immediately or stage the full handoff for editing.
+      //    Store quietly, leave editable, or submit immediately.
       let cancelled = false;
       try {
         const result = await ctx.newSession({
@@ -243,9 +257,15 @@ export default function (pi) {
 
           withSession: async (replacementCtx) => {
             const prompt = prefix + `[Carrying forward from previous session]\n\n${lastText}` +
-              (truncatedAddendum ? `\n\n🔔 Heads-Up:\n${truncatedAddendum}` : "");
-            if (submit) {
+              (addendum ? `\n\n🔔 Heads-Up:\n${addendum}` : "");
+            if (mode === "submit") {
               await replacementCtx.sendUserMessage(prompt);
+            } else if (mode === "stage") {
+              await replacementCtx.sendMessage({
+                customType: "baton",
+                content: prompt,
+                display: true,
+              }, { triggerTurn: false });
             } else {
               replacementCtx.ui.setEditorText(prompt);
               replacementCtx.ui.notify(
@@ -286,26 +306,24 @@ export default function (pi) {
     promptGuidelines: [
       "Use baton when the conversation is getting long and you want a fresh session seeded with the last response.",
       "Call baton on its own after writing a handoff summary. It ends the run and creates a fresh session.",
-      "Use baton with submit=false to leave the handoff and optional addendum editable; submit=true acts immediately. If omitted, an addendum triggers submission and no addendum waits for input.",
+      "Use baton with mode=stage to store context without acting, mode=edit to leave the handoff editable, or mode=submit to act immediately. The tool defaults to submit. Addendum is optional in every mode.",
     ],
 
     parameters: Type.Object({
-      submit: Type.Optional(Type.Boolean({
-        description: "Submit the handoff immediately (true) or leave it editable (false). Defaults to whether an addendum is present.",
+      mode: Type.Optional(Type.String({
+        enum: MODES,
+        description: "Delivery mode: stage stores context without acting; edit leaves an editor draft; submit acts immediately (tool default).",
       })),
       addendum: Type.Optional(
         Type.String({
-          description:
-            "Optional guidance for the next turn (max " +
-            MAX_ADDENDUM_LENGTH +
-            " chars).",
+          description: "Optional guidance for the next turn, preserved in full.",
         }),
       ),
     }),
 
     /**
      * @param {string} _toolCallId
-     * @param {{ addendum?: string; submit?: boolean }} params
+     * @param {{ addendum?: string; mode?: string }} params
      * @param {AbortSignal} _signal
      * @param {(update: any) => void} _onUpdate
      * @param {import("@earendil-works/pi-coding-agent").ExtensionContext} ctx
@@ -314,10 +332,15 @@ export default function (pi) {
       const startTs = performance.now();
 
       // Validate / sanitise.
-      const addendum = (params.addendum ?? "").trim().slice(
-        0,
-        MAX_ADDENDUM_LENGTH,
-      );
+      const mode = params.mode ?? "submit";
+      if (!MODES.includes(mode)) {
+        return {
+          content: [{ type: "text", text: "Invalid baton mode. Choose stage, edit, or submit." }],
+          details: {},
+          isError: true,
+        };
+      }
+      const addendum = (params.addendum ?? "").trim();
 
       // Quick pre-flight: is there anything to baton from?
       const branch = ctx.sessionManager.getBranch();
@@ -346,8 +369,7 @@ export default function (pi) {
       }
 
       // End this run, then dispatch the command from agent_settled.
-      const submit = params.submit ?? Boolean(addendum);
-      pendingCommand = `/baton ${submit ? "--submit" : "--no-submit"}` +
+      pendingCommand = `/baton --mode ${mode}` +
         (addendum ? ` ${addendum}` : "");
 
       await debugLog("tool", {
@@ -358,12 +380,13 @@ export default function (pi) {
       });
 
       const summary = "baton requested. After this run settles, a fresh session will " +
-        (submit ? "submit the carried response and addendum immediately." :
+        (mode === "submit" ? "submit the carried response and addendum immediately." :
+          mode === "stage" ? "store the carried response and addendum without starting a turn." :
           "leave the carried response and addendum in the editor for you to edit.");
 
       return {
         content: [{ type: "text", text: summary }],
-        details: { submit, addendum },
+        details: { mode, addendum },
         terminate: true,
       };
     },

@@ -161,7 +161,7 @@ export function installIdleBaton(pi, { setTimer = setTimeout, clearTimer = clear
     if (phase === 'summary') {
       const pass = summary && !summaryFailed && ready();
       cancel();
-      if (pass) pi.sendUserMessage('/baton --submit Continue from this handoff. Resume any outstanding work; if nothing remains or human input is required, briefly report the status and wait.', { expandPromptTemplates: true });
+      if (pass) pi.sendUserMessage('/baton -m submit Continue from this handoff. Resume any outstanding work; if nothing remains or human input is required, briefly report the status and wait.', { expandPromptTemplates: true });
       return;
     }
     if (armed) { if (hardExceeded()) { ignoreNextAbortedSettle = true; hardStop(); return; } if (softExceeded()) { beginWarning(); return; } }

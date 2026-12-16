@@ -1,6 +1,6 @@
 # Automatic idle baton
 
-Optional `--baton-file ./some/file/path.md` prepends that file's contents to every handoff (manual or automatic, submitted or editable), followed by a blank line. Relative paths resolve against the current session working directory. The file is read at handoff time; if it cannot be read, an error is displayed and the session is not replaced.
+Optional `--baton-file ./some/file/path.md` prepends that file's contents to every handoff (manual or automatic, staged, submitted or editable), followed by a blank line. Relative paths resolve against the current session working directory. The file is read at handoff time; if it cannot be read, an error is displayed and the session is not replaced.
 
 Launch Pi with one or both optional thresholds:
 
@@ -18,7 +18,7 @@ After the idle check passes, one warning gives a 10-second grace period: `Warnin
 
 `/baton:disable` disables automatic baton for the remainder of the current session and displays `Automatic baton disabled for the remainder of this session.` Subsequent prompts do not reenable it, and the disabled state survives `/reload` and resuming that session. It cancels pending timers and aborts an automatic summary in progress, but does not abort ordinary agent work or replace the session. Manual `/baton` remains available. Shift+Esc is no longer registered.
 
-After the grace period, the extension requests a single summary-only response. It remains visible in the original session history. Only a successful, complete textual response can trigger `/baton --submit` with continuation instructions; the fresh session submits the summary immediately and resumes outstanding work (or reports status and waits if nothing remains or human input is required). Aborted, failed, truncated, or tool-calling summaries do not trigger replacement.
+After the grace period, the extension requests a single summary-only response. It remains visible in the original session history. Only a successful, complete textual response can trigger `/baton -m submit` with continuation instructions; the fresh session submits the summary immediately and resumes outstanding work (or reports status and waits if nothing remains or human input is required). Aborted, failed, truncated, or tool-calling summaries do not trigger replacement.
 
 Timers and terminal subscriptions are cleared on session shutdown. These flags are launch parameters: restart Pi with them to enable the feature. `/reload` loads code changes but does not add new launch arguments.
 
