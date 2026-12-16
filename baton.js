@@ -28,18 +28,21 @@ import { installIdleBaton } from "./baton-idle.js";
 // ---------------------------------------------------------------------------
 
 const MODES = ["stage", "edit", "submit"];
-const MODE_USAGE = "Usage: /baton [--mode stage|edit|submit | -m stage|edit|submit] [addendum]";
+const MODE_USAGE = "Usage: /baton [pass] [--mode stage|edit|submit | -m stage|edit|submit] [addendum]";
+const DEFAULT_PASS_REQUEST = "Please summarize what's happened, what's been learned, and what still remains so that a fresh agent has enough of the important context to continue the work.";
 
 function parseCommand(args) {
   let addendum = (args ?? "").trim();
   let mode = "stage";
+  const pass = /^pass(?:\s|$)/.test(addendum);
+  if (pass) addendum = addendum.slice(4).trim();
   if (addendum.startsWith("-")) {
     const match = addendum.match(/^(?:--mode|-m)\s+(\S+)(?:\s+|$)/);
     if (!match || !MODES.includes(match[1])) throw new Error(MODE_USAGE);
     mode = match[1];
     addendum = addendum.slice(match[0].length).trim();
   }
-  return { mode, addendum };
+  return { mode, addendum, pass };
 }
 
 // ---------------------------------------------------------------------------
@@ -146,6 +149,11 @@ export default function (pi) {
     description: "File whose contents are prepended to each baton handoff",
   });
 
+  pi.registerFlag("baton-pass-file", {
+    type: "string",
+    description: "File whose contents replace the /baton pass preparation request",
+  });
+
   // Keep this alongside baton so existing extension registrations load it.
   pi.registerTool({
     name: "context_use",
@@ -166,8 +174,34 @@ export default function (pi) {
   });
 
   let pendingCommand = null;
+  let pendingPass = null;
+  const clearPending = () => { pendingCommand = null; pendingPass = null; };
+  pi.on("session_shutdown", clearPending);
+  pi.on("session_tree", clearPending);
+  pi.on("input", event => { if (event.source !== "extension") clearPending(); });
+  pi.on("tool_call", () => {
+    if (!pendingPass) return;
+    pendingPass.failed = true;
+    return { block: true, reason: "Baton pass requires a summary-only reply.", terminate: true };
+  });
+  pi.on("message_end", event => {
+    if (!pendingPass || event.message.role !== "assistant") return;
+    const message = event.message;
+    if (message.stopReason !== "stop" || !assistantContentToText(message.content)) pendingPass.failed = true;
+    else pendingPass.complete = true;
+  });
 
-  pi.on("agent_settled", (event) => {
+  pi.on("agent_settled", (event, ctx) => {
+    if (pendingPass) {
+      const pass = pendingPass;
+      clearPending();
+      if (event.aborted || pass.failed || !pass.complete || ctx?.hasPendingMessages?.()) {
+        ctx?.ui.notify("Baton pass cancelled: preparation did not complete successfully.", "warning");
+        return;
+      }
+      pi.sendUserMessage(pass.command, { expandPromptTemplates: true });
+      return;
+    }
     if (!pendingCommand) return;
     const command = pendingCommand;
     pendingCommand = null;
@@ -179,7 +213,9 @@ export default function (pi) {
   pi.registerCommand("baton:disable", {
     description: "Disable automatic baton for the remainder of this session.",
     handler: async (_args, ctx) => {
-      pendingCommand = null;
+      const preparing = !!pendingPass;
+      clearPending();
+      if (preparing) ctx.abort();
       idleBaton.disable(ctx);
     },
   });
@@ -187,7 +223,7 @@ export default function (pi) {
   pi.registerCommand("baton:enable", {
     description: "Enable automatic baton for the remainder of this session.",
     handler: async (_args, ctx) => {
-      pendingCommand = null;
+      clearPending();
       idleBaton.enable(ctx);
     },
   });
@@ -197,22 +233,50 @@ export default function (pi) {
   pi.registerCommand("baton", {
     description:
       "Restart the session with the last assistant response carried forward. " +
-      "Optionally append an addendum. Use --mode or -m with stage (default), edit, or submit. Use /baton:disable or /baton:enable to control automatic baton for this session.",
+      "Use pass to request a summary first. Optionally append an addendum. Use --mode or -m with stage (default), edit, or submit. Use /baton:disable or /baton:enable to control automatic baton for this session.",
 
     /** @param {string} args @param {import("@earendil-works/pi-coding-agent").ExtensionCommandContext} ctx */
     handler: async (args, ctx) => {
       const startTs = performance.now();
-      let mode, addendum;
+      let mode, addendum, pass;
       try {
-        ({ mode, addendum } = parseCommand(args));
+        ({ mode, addendum, pass } = parseCommand(args));
       } catch (error) {
         ctx.ui.notify(error.message, "error");
+        return;
+      }
+
+      if (pendingPass) {
+        ctx.ui.notify("Baton pass is already preparing a handoff.", "warning");
         return;
       }
 
       // 1. Wait for the agent to finish if it's still working.
       if (typeof ctx.waitForIdle === "function") {
         await ctx.waitForIdle();
+      }
+
+      if (pass) {
+        let request = DEFAULT_PASS_REQUEST;
+        const passFile = pi.getFlag("baton-pass-file");
+        if (passFile) {
+          try {
+            request = (await readFile(resolve(ctx.cwd, passFile), "utf8")).trim();
+            if (!request) throw new Error("preparation request is empty");
+          } catch (error) {
+            ctx.ui.notify(`Cannot baton: unable to read --baton-pass-file: ${error.message}`, "error");
+            return;
+          }
+        }
+        pendingCommand = null;
+        pendingPass = { command: `/baton -m ${mode}` + (addendum ? ` ${addendum}` : ""), complete: false, failed: false };
+        try {
+          pi.sendMessage({ customType: "baton", content: request, display: true }, { triggerTurn: true });
+        } catch (error) {
+          clearPending();
+          ctx.ui.notify(`Cannot prepare baton: ${error.message}`, "error");
+        }
+        return;
       }
 
       // 2. Find the last assistant message in the current branch.

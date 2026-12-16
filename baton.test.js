@@ -13,6 +13,7 @@ const { default: extension } = await import(`data:text/javascript;base64,${Buffe
 function harness(flags = {}) {
   const commands = new Map(), events = new Map(), tools = new Map(), sent = [];
   let tool, editor, kickoff, parent, staged, stageOptions;
+  const banners = [];
   extension({
     registerFlag() {},
     appendEntry() {},
@@ -22,6 +23,7 @@ function harness(flags = {}) {
     registerTool: value => { tools.set(value.name, value); if (value.name === 'baton') tool = value; },
     on: (name, handler) => events.set(name, handler),
     sendUserMessage: (...args) => sent.push(args),
+    sendMessage: (...args) => banners.push(args),
   });
   const ctx = {
     cwd: process.cwd(),
@@ -45,7 +47,7 @@ function harness(flags = {}) {
       return { cancelled: false };
     },
   };
-  return { commands, events, tools, sent, ctx, get tool() { return tool; },
+  return { commands, events, tools, sent, banners, ctx, get tool() { return tool; },
     get staged() { return staged; }, get stageOptions() { return stageOptions; }, get editor() { return editor; }, get kickoff() { return kickoff; }, get parent() { return parent; } };
 }
 
@@ -155,6 +157,67 @@ for (const mode of ['stage', 'edit', 'submit']) {
     if (mode === 'stage') assert.deepEqual(h.stageOptions, { triggerTurn: false });
   });
 }
+
+for (const mode of ['stage', 'edit', 'submit']) test(`pass prepares then delivers ${mode}`, async () => {
+  const h = harness();
+  await h.commands.get('baton').handler(`pass -m ${mode} Next direction`, h.ctx);
+  assert.equal(h.parent, undefined);
+  assert.equal(h.sent.length, 0);
+  assert.deepEqual(h.banners[0], [{ customType: 'baton', content: "Please summarize what's happened, what's been learned, and what still remains so that a fresh agent has enough of the important context to continue the work.", display: true }, { triggerTurn: true }]);
+  const message = { role: 'assistant', content: 'Prepared status and direction', stopReason: 'stop' };
+  h.ctx.sessionManager.getBranch = () => [{ type: 'message', message }];
+  h.events.get('message_end')({ message });
+  h.events.get('agent_settled')({ aborted: false }, h.ctx);
+  assert.equal(h.sent.length, 1);
+  await h.commands.get('baton').handler(h.sent[0][0].slice('/baton '.length), h.ctx);
+  assert.match(h.staged ?? h.editor ?? h.kickoff, /Prepared status and direction/);
+  assert.match(h.staged ?? h.editor ?? h.kickoff, /Next direction/);
+  assert.equal(mode === 'stage', h.staged !== undefined);
+  assert.equal(mode === 'edit', h.editor !== undefined);
+  assert.equal(mode === 'submit', h.kickoff !== undefined);
+  h.events.get('agent_settled')({ aborted: false }, h.ctx);
+  assert.equal(h.sent.length, 1);
+});
+
+test('pass defaults to stage and rereads its relative request file', async () => {
+  const h = harness({ 'baton-pass-file': 'baton.md' });
+  await h.commands.get('baton').handler('pass', h.ctx);
+  assert.equal(h.banners[0][0].content, (await readFile('baton.md', 'utf8')).trim());
+  h.events.get('message_end')({ message: { role: 'assistant', content: 'Summary', stopReason: 'stop' } });
+  h.events.get('agent_settled')({ aborted: false }, h.ctx);
+  assert.equal(h.sent[0][0], '/baton -m stage');
+});
+
+for (const failure of ['aborted', 'error', 'length', 'empty', 'missing', 'tool', 'input', 'shutdown', 'tree', 'pending']) test(`pass cancels on ${failure}`, async () => {
+  const h = harness();
+  await h.commands.get('baton').handler('pass', h.ctx);
+  if (failure !== 'missing') h.events.get('message_end')({ message: { role: 'assistant', content: failure === 'empty' ? '' : 'Summary', stopReason: ['error', 'length'].includes(failure) ? failure : 'stop' } });
+  if (failure === 'tool') assert.equal(h.events.get('tool_call')({}).block, true);
+  if (failure === 'input') h.events.get('input')({ source: 'interactive' });
+  if (failure === 'shutdown') h.events.get('session_shutdown')({});
+  if (failure === 'tree') h.events.get('session_tree')({});
+  if (failure === 'pending') h.ctx.hasPendingMessages = () => true;
+  h.events.get('agent_settled')({ aborted: failure === 'aborted' }, h.ctx);
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.parent, undefined);
+});
+
+test('invalid pass mode and unreadable override never trigger preparation', async () => {
+  for (const [flags, args] of [[{}, 'pass -m invalid'], [{ 'baton-pass-file': 'missing-pass-file' }, 'pass']]) {
+    const h = harness(flags);
+    await h.commands.get('baton').handler(args, h.ctx);
+    assert.equal(h.banners.length, 0);
+    assert.equal(h.parent, undefined);
+  }
+});
+
+test('duplicate pass does not wait or start another preparation', async () => {
+  const h = harness();
+  await h.commands.get('baton').handler('pass', h.ctx);
+  h.ctx.waitForIdle = () => { throw new Error('must not wait'); };
+  await h.commands.get('baton').handler('pass', h.ctx);
+  assert.equal(h.banners.length, 1);
+});
 
 for (const [args, submit] of [['-m edit', false], ['-m submit Continue', true], ['--mode edit Continue', false], ['--mode submit', true]]) {
   test(`slash command ${args}`, async () => {

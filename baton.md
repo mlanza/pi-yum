@@ -20,6 +20,24 @@ Both `--mode <mode>` and `-m <mode>` are supported at the beginning of the argum
 
 Invalid or missing mode values are rejected before waiting for idle or replacing the session. Legacy `--submit` and `--no-submit` flags are removed; equals syntax is not supported.
 
+## Prepare a handoff with `/baton pass`
+
+```text
+/baton pass                         # prepare, then stage (default)
+/baton pass -m edit                  # prepare, then leave an editor draft
+/baton pass --mode submit Continue the outstanding work.
+```
+
+Pass prints a visible baton banner in the current session and triggers the agent to answer this request:
+
+> Please summarize what's happened, what's been learned, and what still remains so that a fresh agent has enough of the important context to continue the work.
+
+After a successful, nonempty textual response and final settlement, it automatically invokes baton with the selected delivery mode and optional addendum. The addendum guides the destination agent, not the preparation request. Plain `/baton` still carries the last response without requesting a summary; `pass` is now reserved as the leading subcommand.
+
+Start Pi with `--baton-pass-file <path>` to replace the preparation request with a UTF-8 file's contents. Relative paths resolve against the session working directory; the file is reread each time. Missing, unreadable, or blank overrides prevent preparation. This flag is separate from `--baton-file`, which prefixes the handoff in the destination session.
+
+Preparation is summary-only: tool calls are blocked and cancel the pass. Aborted, failed, truncated, or empty responses do not replace the session. Human input, session shutdown, tree navigation, or queued messages also cancel the pending pass. A second baton request during preparation is rejected. `/baton:disable` cancels preparation and aborts its run as well as disabling automatic baton.
+
 ## Tool (default: submit)
 
 ```js
