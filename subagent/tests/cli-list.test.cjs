@@ -20,7 +20,6 @@ export const resolveTerminalRecord=async id=>({address:id,state:'live'});
 export const resolveCurrentTerminalAddress=async()=> 'self';
 export const resolveCurrentSessionFile=async()=>undefined;
 export const agentSubagent=async()=>({});
-export const sweepSubagents=async()=>({results:[],removed:0,failed:0});
 export const showSubagent=async id=>({id,visible:true});
 export const hideSubagent=async id=>({id,visible:false});
 export const interruptSubagent=async()=>({});

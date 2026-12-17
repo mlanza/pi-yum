@@ -7,6 +7,14 @@ This repo's subagent launcher has a shell detail worth remembering:
 - Non-PowerShell interactive-mode shells hand back to an interactive shell after Pi exits, so the pane stays open.
 - You can force the shell with `SUBAGENT_INIT_SHELL=pwsh|zsh|bash|sh`.
 
+## Ended terminal cleanup
+
+Sweep is no longer a subagent CLI command or Pi tool. Use the standalone `sweep`
+command in `../cmds/bin` to remove finished/failed core terminal records, with
+JSONL metadata and retained terminal-history receipts. It is silent with no work
+and leaves live shells alone. Use `sheep` to give live strays Herdr App panes.
+Reload Pi extensions to remove the old `subagent_sweep` registration.
+
 ## Naming during launch
 
 CLI: `subagent launch --tabname "@Devon" --tabname Developer --prompt "Review the code"`

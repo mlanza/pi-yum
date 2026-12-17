@@ -845,26 +845,6 @@ export async function listSubagents(options: {
 	};
 }
 
-export async function sweepSubagents(context: {
- cwd?: string;
- currentSessionFile?: string;
- currentTerminalId?: string;
-} = {}) {
- const listed = await listSubagents({ status: ["finished", "failed"] });
- // Capture every receipt before removing any terminal record.
- const receipts = await Promise.all(listed.records.map(record => agentSubagent({ ...context, id: record.id })));
- const results = [];
- for (const receipt of receipts) {
-  try {
-   const removal = await rmSubagent(receipt.id);
-   results.push({ receipt, removed: true, removal });
-  } catch (error) {
-   results.push({ receipt, removed: false, error: error instanceof Error ? error.message : String(error) });
-  }
- }
- return { results, removed: results.filter(result => result.removed).length, failed: results.filter(result => !result.removed).length };
-}
-
 export async function showSubagent(id: string) {
  const record = await resolveTerminalRecord(id);
  await setTerminalVisibility(record.address, true);

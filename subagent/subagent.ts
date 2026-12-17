@@ -2,7 +2,7 @@
 
 import { Command, EnumType } from "jsr:@cliffy/command@1.2.1";
 import { Table } from "jsr:@cliffy/table@1.0.0";
-import { agentSubagent, sweepSubagents, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
+import { agentSubagent, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
 import { subagentEnvRows } from "./env.ts";
 import { THINKING_LEVELS, type ThinkingLevel } from "./harness.ts";
 
@@ -117,17 +117,6 @@ async function launchCommand(opts: JsonOptions & Omit<LaunchOptions, "labels" | 
  if (result.state === "failed") Deno.exitCode = 1;
 }
 
-async function sweepCommand(opts: JsonOptions | void) {
- const result = await sweepSubagents(await sessionContext());
- if (wantsJson(opts)) printJson(result);
- else if (result.results.length) new Table()
-  .header(["ID", "NAME", "STATE", "EXIT", "REMOVED", "CWD", "ERROR"])
-  .body(result.results.map(item => [item.receipt.id, item.receipt.name, item.receipt.state, item.receipt.exitCode ?? "-", item.removed ? "yes" : "no", item.receipt.displayCwd ?? item.receipt.cwd ?? "-", "error" in item ? item.error ?? "-" : "-"]))
-  .padding(2)
-  .render();
- if (result.failed) Deno.exitCode = 1;
-}
-
 async function showCommand(opts: JsonOptions | void, id: string) {
  const result = await showSubagent(id);
  if (wantsJson(opts)) return printJson(result);
@@ -233,11 +222,6 @@ command.command("kill", new Command()
  .option("--reason <text:string>", "Reason for terminating the worker.")
  .example("Terminate", "subagent kill t7b")
  .action(killCommand));
-
-command.command("sweep", new Command()
- .description("Collect agent receipts for all finished and failed terminals, then remove them. Live terminals are untouched. Returns receipts and per-item removal results; exits nonzero if any removal fails.")
- .example("Clean up with receipts", "subagent sweep --format json")
- .action(sweepCommand));
 
 command.command("show", new Command()
  .description("Show a hidden terminal with status running, idle, or waiting by giving it a pane in Herdr App. Already-visible terminals are unchanged. Cannot reveal finished or failed terminals.")

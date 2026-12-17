@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { truncateHead, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
 	agentSubagent as coreAgentSubagent,
@@ -13,7 +13,6 @@ import {
 	listSubagents as coreListSubagents,
 	resolveCurrentTerminalAddress,
 	rmSubagent as coreRmSubagent,
-	sweepSubagents as coreSweepSubagents,
 	sessionSubagent as coreSessionSubagent,
 } from "../../../subagent-core.ts";
 
@@ -963,41 +962,6 @@ export default function (pi: ExtensionAPI) {
 			return {
 				content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 				details: result,
-			};
-		},
-	});
-
-	pi.registerTool({
-		name: "subagent_sweep",
-		label: "Subagent Sweep",
-		description: "Collect agent receipts for all finished and failed terminals, then remove them regardless of visibility. Live terminals are untouched. Returns receipts and per-item removal results. Text is limited to 2000 lines or 50KB; larger results are saved to a file.",
-		promptSnippet: "Clean up all terminated subagents while returning their receipts.",
-		parameters: Type.Object({}),
-		outputSchema: Type.Object({
-			results: Type.Array(Type.Any()),
-			removed: Type.Integer(),
-			failed: Type.Integer(),
-		}),
-		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-			const result = await coreSweepSubagents({
-				cwd: ctx.cwd,
-				currentSessionFile: ctx.sessionManager.getSessionFile(),
-				currentTerminalId: await resolveCurrentTerminalAddress(),
-			});
-			const fullText = JSON.stringify(result, null, 2);
-			const truncated = truncateHead(fullText);
-			let text = truncated.content;
-			if (truncated.truncated) {
-				const folder = await mkdtemp(path.join(os.tmpdir(), "subagent-sweep-"));
-				const file = path.join(folder, "receipts.json");
-				await writeFile(file, fullText, "utf8");
-				text += `\n[Output truncated. Full receipts: ${file}]`;
-			}
-			return {
-				content: [{ type: "text", text }],
-				details: result,
-				structuredContent: result,
-				isError: result.failed > 0,
 			};
 		},
 	});

@@ -8,3 +8,4 @@ notepad.md
 .env.*
 
 .work/
+node_modules/
