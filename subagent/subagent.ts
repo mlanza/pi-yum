@@ -2,7 +2,7 @@
 
 import { Command, EnumType } from "jsr:@cliffy/command@1.2.1";
 import { Table } from "jsr:@cliffy/table@1.0.0";
-import { claimSubagent, agentSubagent, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
+import { adoptSubagent, agentSubagent, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
 import { subagentEnvRows } from "./env.ts";
 import { THINKING_LEVELS, type ThinkingLevel } from "./harness.ts";
 
@@ -86,8 +86,14 @@ async function sessionCommand(opts: JsonOptions & { head?: number; tail?: number
  printTable(result);
 }
 
-async function claimCommand(opts: JsonOptions | void, id: string) {
- const result = await claimSubagent(id);
+async function adoptCommand(opts: JsonOptions & { parent?: string; name?: string; label?: string[] }, id: string) {
+ const labels: Record<string, string> = {};
+ for (const label of opts.label ?? []) {
+  const split = label.indexOf("=");
+  if (split < 1) throw new Error("--label requires key=value.");
+  labels[label.slice(0, split)] = label.slice(split + 1);
+ }
+ const result = await adoptSubagent(id, { parent: opts.parent, name: opts.name, labels });
  if (wantsJson(opts)) return printJson(result);
  printTable(result);
 }
@@ -138,7 +144,7 @@ async function hideCommand(opts: JsonOptions | void, id: string) {
 const command = new Command()
  .name("subagent")
  .version("0.1.0")
- .description("Inspect and manage terminals marked labels.subagent=true in Herdr App. Use claim to opt in an existing terminal.")
+ .description("Inspect and manage terminals marked labels.subagent=true in Herdr App. Use adopt to opt in an existing terminal.")
  .type("outputFormat", new EnumType(["table", "json"] as const), { global: true })
  .globalOption("--format <format:outputFormat>", "Output format.", { default: "table" as const })
  .globalOption("--json", "Shortcut for --format json.")
@@ -242,11 +248,14 @@ command.command("hide", new Command()
  .example("Hide", "subagent hide t6f")
  .action(hideCommand));
 
-command.command("claim", new Command()
- .description("Explicitly opt an existing terminal into subagent management by setting labels.subagent=true. Idempotent; does not launch, attach, or change its parent.")
+command.command("adopt", new Command()
+ .description("Adopt an existing terminal into subagent accounting. Like launch, omitted --parent means peer; explicit --parent means owned child. Idempotent; does not launch, attach, or change the running process or core parent.")
  .arguments("<id:string>")
- .example("Claim a manual Pi terminal", "subagent claim t91 --agent")
- .action(claimCommand));
+ .option("--parent <id:string>", "Owner terminal address/name; omitted means independent peer, as in launch.")
+ .option("--name <name:string>", "Stable subagent name for accounting; otherwise preserve the existing name.")
+ .option("--label <label:string>", "Bookkeeping key=value; repeat. Marker and relationship labels are reserved.", { collect: true })
+ .example("Adopt a manual Pi terminal", "subagent adopt t91 --agent")
+ .action(adoptCommand));
 
 command.command("rm", new Command()
  .description("Remove a finished subagent artifact.")

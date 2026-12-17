@@ -52,7 +52,7 @@ function harness(options = {}) {
     prompts.push({text:args.at(-1),mode:'submit'});
     data = JSON.stringify({ started: true });
    }
-   if (args[0] === 'get') data = readyAgents.has(args.at(-1)) ? JSON.stringify({ address: args.at(-1), state: 'live', status: { app: 'pi', state: 'idle' } }) : JSON.stringify(records.find(r => r.address === args.at(-1)) ?? { address: args.at(-1) });
+   if (args[0] === 'get') data = readyAgents.has(args.at(-1)) ? JSON.stringify({ address: args.at(-1), state: 'live', status: { app: 'pi', state: 'idle' } }) : JSON.stringify(records.find(r => r.address === args.at(-1) || r.name === args.at(-1)) ?? { address: args.at(-1) });
    if (args[0] === 'label') {
     const record = records.find(r => r.address === args[1]);
     if (record) for (const pair of args.slice(2)) {
@@ -262,12 +262,12 @@ checkpoint('filters', 'marker alone authorizes management; manual Pi and bootstr
  assert.deepEqual(Array.from((await h.core.listSubagents({parentId:'manual'})).records,r=>r.id),['marked-shell']);
  for (const id of ['manual','manual-pi','bootstrap','false-marker']) {
   for (const fn of ['rmSubagent','interruptSubagent','killSubagent','showSubagent','hideSubagent']) {
-   await assert.rejects(h.core[fn](id),/not a subagent.*claim/);
+   await assert.rejects(h.core[fn](id),/not a subagent.*adopt/);
   }
-  await assert.rejects(h.core.agentSubagent({id}),/not a subagent.*claim/);
-  await assert.rejects(h.core.sessionSubagent({id,tail:1}),/not a subagent.*claim/);
+  await assert.rejects(h.core.agentSubagent({id}),/not a subagent.*adopt/);
+  await assert.rejects(h.core.sessionSubagent({id,tail:1}),/not a subagent.*adopt/);
   for (const name of ['subagent_rm','subagent_interrupt','subagent_kill','subagent_agent','subagent_session']) {
-   await assert.rejects(h.tools[name].execute('',{id,tail:1},undefined,undefined,{cwd:process.cwd(),sessionManager:{getSessionFile(){}}}),/not a subagent.*claim/);
+   await assert.rejects(h.tools[name].execute('',{id,tail:1},undefined,undefined,{cwd:process.cwd(),sessionManager:{getSessionFile(){}}}),/not a subagent.*adopt/);
   }
  }
  await assert.rejects(h.core.agentSubagent({self:true,currentTerminalId:'manual'}),/not a subagent/);
@@ -293,18 +293,41 @@ checkpoint('filters', 'session aliases cannot bypass ownership and marked self t
   }
  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
-checkpoint('filters', 'claim explicitly marks an existing terminal idempotently without changing relationships or runtime', async () => {
+checkpoint('filters', 'adopt explicitly marks an existing terminal idempotently without changing relationships or runtime', async () => {
  const records=[{address:'manual',state:'live',parent:'owner',keep:true,labels:{custom:'unchanged'}}];
  const h=harness({records,preserveMarkers:true});
- const result=await h.tools.subagent_claim.execute('',{id:'manual'});
+ const result=await h.tools.subagent_adopt.execute('',{id:'manual'});
  assert.equal(result.details.labels.subagent,'true');
- await h.core.claimSubagent('manual');
- assert.deepEqual(h.calls.filter(a=>a[0]==='label').map(a=>Array.from(a)),[['label','manual','subagent=true']]);
+ assert.equal(result.details.parentId,undefined);
+ await h.core.adoptSubagent('manual');
+ assert.deepEqual(h.calls.filter(a=>a[0]==='label').map(a=>Array.from(a)),[['label','manual','subagent=true','subagent.relationship=peer']]);
  assert.equal(records[0].parent,'owner');
  assert.equal(records[0].keep,true);
  assert.equal(records[0].labels.custom,'unchanged');
  assert.equal((await h.core.listSubagents({})).records.length,1);
  assert.ok(!h.calls.some(a=>['run','attach','send','rm','kill','interrupt'].includes(a[0])));
+});
+checkpoint('filters', 'adopt parent and peer accounting follows launch parameters without mutating core relationships', async () => {
+ const records=[{address:'manual',state:'live',parent:'old-owner',labels:{custom:'unchanged'}},{address:'owner',name:'owner-name',state:'live'}];
+ const h=harness({records,preserveMarkers:true});
+ const params={id:'manual',parent:'owner-name',name:'adopted-worker',labels:{subagent:'false','subagent.relationship':'peer','subagent.parentId':'forged',parentId:'forged'}};
+ const result=await h.tools.subagent_adopt.execute('',params);
+ assert.equal(result.details.parentId,'owner');
+ assert.equal(result.details.name,'adopted-worker');
+ assert.equal(result.details.labels.subagent,'true');
+ assert.equal(records[0].parent,'old-owner');
+ assert.deepEqual(Array.from((await h.core.listSubagents({parentId:'owner'})).records,r=>r.id),['manual']);
+ assert.equal((await h.core.listSubagents({parentId:'old-owner'})).records.length,0);
+ const count=h.calls.filter(a=>a[0]==='label').length;
+ await h.core.adoptSubagent('manual',params);
+ assert.equal(h.calls.filter(a=>a[0]==='label').length,count);
+ const peer=await h.core.adoptSubagent('manual');
+ assert.equal(peer.parentId,undefined);
+ assert.equal(peer.labels['subagent.parentId'],undefined);
+ assert.equal((await h.core.listSubagents({parentId:'owner'})).records.length,0);
+ assert.equal(records[0].parent,'old-owner');
+ assert.ok(!h.calls.some(a=>['run','attach','send','kill','rm','interrupt'].includes(a[0])));
+ for (const parent of ['','self','manual']) await assert.rejects(h.core.adoptSubagent('manual',{parent}));
 });
 for (const cli of [false,true]) for (const keep of [false,true]) checkpoint('launch', `reserved marker survives forged labels and unmarked parent (cli=${cli}, keep=${keep})`,async()=>{
  const h=harness({records:[{address:'manual',state:'live'}],preserveMarkers:true});

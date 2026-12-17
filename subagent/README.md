@@ -15,10 +15,12 @@ Only marked terminals appear in lists or may be inspected, read, interrupted,
 killed, shown, hidden or removed (including self/default targets). `status.app`
 only describes the running application; manual Pi sessions are not subagents.
 
-Opt an existing terminal in explicitly with `subagent claim <id> --agent` or
-`subagent_claim({id: '<id>'})`. Claim is idempotent and changes only the marker:
-no launch, attachment, parent change or runtime change. Existing manual/legacy
-terminals remain excluded until claimed. Parent/caller references can still be
+Opt an existing terminal in explicitly with `subagent adopt <id> --agent` or
+`subagent_adopt({id: '<id>'})`. As with launch, omitted `parent` means peer;
+explicit `parent` records an owned child. Adoption idempotently sets the marker
+and accounting relationship labels, without launch, attachment, core-parent or
+runtime changes. Optional `name` and `labels` also follow launch bookkeeping. Existing manual/legacy
+terminals remain excluded until adopted. Parent/caller references can still be
 unmarked; authorization applies to the managed target, not its relationships.
 Every CLI command accepts the universal `--agent` bookkeeping flag.
 

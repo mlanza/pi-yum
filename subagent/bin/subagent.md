@@ -16,11 +16,13 @@ Every CLI command accepts `--agent`. Launch reserves and sets
 `labels.subagent='true'`; supplied labels cannot override it. Lists and all
 terminal-targeting commands (including self inspection and session reads) accept
 only marked terminals. `status.app` is runtime information, not ownership.
-Manual Pi and legacy/bootstrap terminals are excluded until explicitly claimed.
+Manual Pi and legacy/bootstrap terminals are excluded until explicitly adopted.
 
-`subagent claim <id> --agent` is the sole exception: it sets the marker on an
-existing unmarked terminal idempotently, without launching, attaching, changing
-parents or touching its runtime. Parent and caller relationships may refer to
+`subagent adopt <id> --agent` is the sole exception: it sets the marker and
+accounting relationship labels idempotently. Like launch, omitted `--parent`
+means peer and explicit `--parent <owner>` means owned child; optional `--name`
+and repeatable `--label` provide bookkeeping. This changes subagent accounting,
+not the core parent, and does not launch, attach or touch its runtime. Parent and caller relationships may refer to
 unmarked terminals; only the managed target requires the marker.
 
 ## Commands
@@ -31,7 +33,7 @@ unmarked terminals; only the managed target requires the marker.
 - `subagent interrupt <id> [--reason <text>] [--json]`
 - `subagent kill <id> [--reason <text>] [--json]`
 - `subagent rm <id> [--json]`
-- `subagent claim <id> [--json]` — explicitly mark an existing terminal for subagent management
+- `subagent adopt <id> [--parent <owner>] [--name <name>] [--label key=value]... [--json]` — explicitly mark an existing terminal for subagent management
 - `subagent show <id> [--json]` / `subagent hide <id> [--json]` — change a marked terminal's App visibility
 
 ## List filters

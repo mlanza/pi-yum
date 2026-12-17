@@ -10,9 +10,12 @@ marker. Lists and all inspection/session/lifecycle/visibility commands reject
 unmarked targets, including self/default inspection. `status.app` describes the
 runtime only; manually started Pi and legacy terminals stay excluded.
 
-`subagent_claim({id})` / `subagent claim <id> --agent` explicitly opts an existing
-terminal in, idempotently setting only the marker. It does not launch, attach,
-change parents or alter the running process. This is the sole unmarked-target
+`subagent_adopt({id})` / `subagent adopt <id> --agent` explicitly opts an existing
+terminal in, idempotently setting the marker and accounting relationship labels.
+As with launch, omitted `parent` means peer; explicit `parent` means owned child.
+Optional `name` and `labels` supply launch-style bookkeeping. Accounting labels
+govern subagent listing and reported ownership without changing the core parent.
+It does not launch, attach or alter the running process. This is the sole unmarked-target
 exception. Parent and caller relationship resolution may reference unmarked
 terminals. Every CLI command accepts `--agent`.
 
@@ -45,7 +48,7 @@ terminals. Every CLI command accepts `--agent`.
 ## Tools
 
 - `subagent` — launch a batch or interactive subagent
-- `subagent_claim` — explicitly mark an existing terminal for management, without launch/attach/parent changes
+- `subagent_adopt` — explicitly mark an existing terminal for management, with launch-style parent/peer accounting, without launch/attach/core-parent changes
 - `subagent_env` — show the key environment knobs, a yes/no status, a short note, and the default without exposing values
 - `subagent_agent` — inspect the current session before lifecycle actions
 - `subagent_list` — list subagents, optionally narrowing to children

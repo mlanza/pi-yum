@@ -13,16 +13,23 @@ paths set this reserved marker; caller labels cannot override it. Lists include
 only marked terminals, and every terminal-targeting inspect, session, lifecycle
 and visibility operation checks the marker before side effects or transcript
 reads, including self/default targets. `status.app` is runtime information, not
-ownership. Manual Pi and older bootstrap launches remain excluded until claimed.
+ownership. Manual Pi and older bootstrap launches remain excluded until adopted.
 
 Subagent deliberately manages only its own goods; it is not a general terminal
 manager. Limited visibility and ownership are intentional, not runtime discovery
 heuristics.
 
-`subagent_claim({id})` and `subagent claim <id> --agent` are the explicit,
+`subagent_adopt({id})` and `subagent adopt <id> --agent` are the explicit,
 human-directed adoption exception:
-resolve an existing (possibly unmarked) terminal and set only `subagent=true`,
-idempotently. Do not launch, attach, change its parent or alter its runtime.
+resolve an existing (possibly unmarked) terminal and set `subagent=true` plus
+its subagent accounting relationship, idempotently. Parameters follow launch:
+omitted `parent` means an independent peer; explicit `parent` resolves the owner
+terminal and means an owned child. Optional `name` and `labels` provide the same
+bookkeeping. Reserved marker and relationship metadata cannot be forged through
+labels. Accounting uses `subagent.relationship=peer|child` and, for children,
+`subagent.parentId`; peer adoption clears stale accounting parent metadata.
+These labels govern subagent lists and reported parent identity, without changing
+the core terminal's parent, launching, attaching or altering its runtime.
 Parent/caller references are relationships, not managed targets, and may be
 unmarked. The universal `--agent` CLI flag is accepted by every command.
 
@@ -356,7 +363,7 @@ Do not add more tools unless they are clearly required for the simple parent/chi
 
 The current minimal surface is enough:
 - `subagent`
-- `subagent_claim`
+- `subagent_adopt`
 - `subagent_agent`
 - `subagent_list`
 - `subagent_session`

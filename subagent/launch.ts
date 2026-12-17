@@ -60,7 +60,7 @@ export async function launchSubagent(input: LaunchOptions) {
  // Best-effort caller identity for reporting: never block a launch on it.
  let callerTid: string | undefined;
  try { callerTid = await resolveCurrentTerminalAddress(input.currentTerminalId); } catch { callerTid = undefined; }
- const labels: Record<string, string> = { ...input.labels, subagent: "true" };
+ const labels: Record<string, string> = { ...input.labels, subagent: "true", "subagent.relationship": parentId ? "child" : "peer" };
  for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
  return await withStationLock(cwd, async () => {
   if (!input.background) await requireHerdrWindow();

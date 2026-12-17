@@ -7,7 +7,7 @@ import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
 	agentSubagent as coreAgentSubagent,
-	claimSubagent as coreClaimSubagent,
+	adoptSubagent as coreAdoptSubagent,
 	resolveSubagentTerminal,
 	formatDisplayPath,
 	interruptSubagent as coreInterruptSubagent,
@@ -361,6 +361,7 @@ async function spawnInteractiveKeepSubagent(input: {
 					"subagent.mode": "keep",
 					...(input.labels ?? {}),
 					subagent: "true",
+					"subagent.relationship": input.parentId ? "child" : "peer",
 				});
 
 				if (!input.noNotify) await presentTerminal(parsed.address, cwd);
@@ -458,7 +459,7 @@ child.on('error',e=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringi
 child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({stdout,stderr,exitCode,signal}));process.exitCode=exitCode||0});`);
 			const args = ["run", "--json", "--bg", "--keep", "--outlive-parent", ...(options.parentId ? ["--parent", options.parentId] : ["--no-parent"]), "--name", options.name, "--cwd", options.cwd, process.execPath, runnerPath];
 			const launched = await runHcJson<{ address: string }>(args);
-			await labelTerminal(launched.address, { ...options.labels, subagent: "true", "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
+			await labelTerminal(launched.address, { ...options.labels, subagent: "true", "subagent.relationship": options.parentId ? "child" : "peer", "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
 			if (!options.background) await presentTerminal(launched.address, options.cwd);
 			await writeFile(gateFile, "ready", { mode: 0o600 });
 			let output;
@@ -736,7 +737,7 @@ export default function (pi: ExtensionAPI) {
 			// Best-effort caller identity for reporting: never block a launch on it.
 			let callerTid: string | undefined;
 			try { callerTid = await resolveCurrentTerminalAddress(); } catch { callerTid = undefined; }
-			const labels: Record<string, string> = { ...(params.labels ?? {}), subagent: "true" };
+			const labels: Record<string, string> = { ...(params.labels ?? {}), subagent: "true", "subagent.relationship": parentId ? "child" : "peer" };
 			delete labels.parentId;
 			delete labels["subagent.parentId"];
 			delete labels["herdr.space"];
@@ -858,13 +859,18 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerTool({
-		name: "subagent_claim",
-		label: "Subagent Claim",
-		description: "Explicitly opt an existing terminal into subagent management by setting labels.subagent=true. Idempotent; does not launch, attach, or change its parent.",
-		parameters: Type.Object({ id: Type.String({ description: "Existing terminal address/name to claim, including an unmarked terminal." }) }),
+		name: "subagent_adopt",
+		label: "Subagent Adopt",
+		description: "Adopt an existing terminal into subagent accounting. Like launch, omitted parent means peer; explicit parent means owned child. Idempotent; does not launch, attach, or change the running process or core parent.",
+		parameters: Type.Object({
+			id: Type.String({ description: "Existing terminal address/name to adopt, including an unmarked terminal." }),
+			parent: Type.Optional(Type.String({ description: "Owner Herdr terminal address/name. Omit for an independent peer, as in launch." })),
+			name: Type.Optional(Type.String({ description: "Stable subagent name for accounting; otherwise preserve the existing name." })),
+			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata; marker and relationship labels are reserved." }))),
+		}),
 		async execute(_toolCallId, params) {
-			const result = await coreClaimSubagent(params.id);
-			return { content: [{ type: "text", text: `Claimed subagent ${result.id}.` }], details: result };
+			const result = await coreAdoptSubagent(params.id, params);
+			return { content: [{ type: "text", text: `Adopted subagent ${result.id}.` }], details: result };
 		},
 	});
 

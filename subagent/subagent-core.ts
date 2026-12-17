@@ -148,7 +148,7 @@ export function getTerminalMode(record: TerminalRecord): SubagentMode {
 }
 
 export function terminalDetails(record: TerminalRecord) {
-	const name = record.name ?? record.title ?? record.address;
+	const name = record.labels?.["subagent.name"] ?? record.name ?? record.title ?? record.address;
 	const state = getTerminalState(record);
 	const mode = getTerminalMode(record);
 	const cursor = String(getCurrentCursor(record));
@@ -163,7 +163,7 @@ export function terminalDetails(record: TerminalRecord) {
 		keep: Boolean(record.keep),
 		background,
 		visible,
-		parentId: record.parent ?? undefined,
+		parentId: subagentParentId(record),
 		sessionId: record.address,
 		terminalId: record.address,
 		exitCode: record.exit_code ?? undefined,
@@ -220,15 +220,41 @@ export function isSubagentTerminal(record: TerminalRecord): boolean {
 export async function resolveSubagentTerminal(id: string): Promise<TerminalRecord> {
 	const record = await resolveTerminalRecord(id);
 	if (!isSubagentTerminal(record)) {
-		throw new Error(`Terminal ${record.address} is not a subagent (labels.subagent must be 'true'). Use subagent claim ${record.address} to opt in explicitly.`);
+		throw new Error(`Terminal ${record.address} is not a subagent (labels.subagent must be 'true'). Use subagent adopt ${record.address} to opt in explicitly.`);
 	}
 	return record;
 }
 
-export async function claimSubagent(id: string) {
+export function subagentParentId(record: TerminalRecord): string | undefined {
+	if (record.labels?.["subagent.relationship"] === "peer") return undefined;
+	if (record.labels?.["subagent.relationship"] === "child") return record.labels["subagent.parentId"] || undefined;
+	return record.parent ?? undefined;
+}
+
+export async function adoptSubagent(id: string, options: { parent?: string; name?: string; labels?: Record<string, string> } = {}) {
+	if (options.parent !== undefined && !options.parent.trim()) throw new Error("parent must be a terminal reference; omit it for a peer.");
+	if (options.parent?.trim() === "self") throw new Error("parent 'self' is no longer supported; omit parent for a peer or pass the caller's tid explicitly.");
 	const record = await resolveTerminalRecord(id);
-	if (!isSubagentTerminal(record)) await labelTerminal(record.address, { subagent: "true" });
-	return { ...terminalDetails({ ...record, labels: { ...record.labels, subagent: "true" } }), claimed: true };
+	const parentId = options.parent === undefined ? undefined : (await resolveTerminalRecord(options.parent.trim())).address;
+	if (parentId === record.address) throw new Error("A subagent cannot be its own parent.");
+	const labels: Record<string, string> = { ...options.labels };
+	for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
+	Object.assign(labels, { subagent: "true", "subagent.relationship": parentId ? "child" : "peer" });
+	if (parentId) labels["subagent.parentId"] = parentId;
+	if (options.name !== undefined) {
+		if (!/^[a-z][a-z0-9_-]{0,31}$/.test(options.name.trim())) throw new Error("Agent name must match ^[a-z][a-z0-9_-]{0,31}$.");
+		labels["subagent.name"] = options.name.trim();
+	}
+	const changed = Object.fromEntries(Object.entries(labels).filter(([key, value]) => record.labels?.[key] !== value));
+	if (Object.keys(changed).length) await labelTerminal(record.address, changed);
+	// Peer adoption clears stale accounting ownership, not the core terminal's parent/process.
+	if (!parentId && record.labels?.["subagent.parentId"]) {
+		const result = await runHc(["label", record.address, "subagent.parentId="]);
+		if (result.exitCode !== 0) throw new Error(`hc label failed for ${record.address}: ${result.stderr || result.stdout}`.trim());
+	}
+	const updatedLabels = { ...record.labels, ...labels };
+	if (!parentId) delete updatedLabels["subagent.parentId"];
+	return { ...terminalDetails({ ...record, labels: updatedLabels }), adopted: true };
 }
 
 export async function resolveCurrentTerminalAddress(currentTerminalId?: string): Promise<string> {
@@ -266,7 +292,7 @@ async function labelTerminal(address: string, labels: Record<string, string>): P
 }
 
 function selectTerminalRecords(records: TerminalRecord[], parentId: string, descendants = false): TerminalRecord[] {
-	const directChildren = records.filter((record) => record.parent === parentId);
+	const directChildren = records.filter((record) => subagentParentId(record) === parentId);
 	if (!descendants) return directChildren;
 
 	const selected = new Map<string, TerminalRecord>();
@@ -276,7 +302,7 @@ function selectTerminalRecords(records: TerminalRecord[], parentId: string, desc
 		if (selected.has(record.address)) continue;
 		selected.set(record.address, record);
 		for (const child of records) {
-			if (child.parent === record.address && !selected.has(child.address)) {
+			if (subagentParentId(child) === record.address && !selected.has(child.address)) {
 				queue.push(child);
 			}
 		}
@@ -731,7 +757,7 @@ export async function sessionSubagent(options: {
 				if (header?.id === options.id) { matched = candidate.address; break; }
 			} catch { /* Unlinked marked terminals cannot authorize this alias. */ }
 		}
-		if (!matched) throw new Error(`No marked subagent terminal is linked to session ${options.id}. Claim its terminal explicitly first.`);
+		if (!matched) throw new Error(`No marked subagent terminal is linked to session ${options.id}. Adopt its terminal explicitly first.`);
 		targetId = (await resolveSubagentTerminal(matched)).address;
 	}
 	const { sessionFile, launch, parentSessionId } = await resolveSessionFileForTarget(targetId, {
@@ -993,6 +1019,7 @@ export async function launchKeepSubagent(input: {
 					"subagent.mode": "keep",
 					...Object.fromEntries(Object.entries(input.labels ?? {}).filter(([key]) => key !== "parentId" && key !== "subagent.parentId")),
 					subagent: "true",
+					"subagent.relationship": input.parentId ? "child" : "peer",
 				});
 				if (!input.background) await presentTerminal(parsed.address, cwd);
 				resolve({
