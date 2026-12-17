@@ -10,14 +10,29 @@ Deno must be on `PATH`. From this repository, run `./subagent/bin/subagent --hel
 
 The shared launcher grants file-read/write, environment, subprocess, and native home-directory lookup (`--allow-sys=homedir`) permissions. Every convenience entry point delegates to it. It uses `--no-config --no-lock` so unrelated Deno configuration in the current directory does not affect the CLI. No Bun runtime is required.
 
+## Ownership boundary
+
+Every CLI command accepts `--agent`. Launch reserves and sets
+`labels.subagent='true'`; supplied labels cannot override it. Lists and all
+terminal-targeting commands (including self inspection and session reads) accept
+only marked terminals. `status.app` is runtime information, not ownership.
+Manual Pi and legacy/bootstrap terminals are excluded until explicitly claimed.
+
+`subagent claim <id> --agent` is the sole exception: it sets the marker on an
+existing unmarked terminal idempotently, without launching, attaching, changing
+parents or touching its runtime. Parent and caller relationships may refer to
+unmarked terminals; only the managed target requires the marker.
+
 ## Commands
 
-- `subagent list [--parent[=id]] [--self] [--since <cursor>] [--active] [--inactive] [--hidden] [--status <status>]... [--descendants] [--json]` — lists everything unless narrowed by `--parent` or `--self`
+- `subagent list [--parent[=id]] [--self] [--since <cursor>] [--active] [--inactive] [--hidden] [--status <status>]... [--descendants] [--json]` — lists marked subagents unless narrowed by `--parent` or `--self`
 - `subagent agent [--self] <id> [--json]`
 - `subagent session <id> [--head <n>] [--tail <n>] [--since <cursor>] [--format entries|messages|tree] [--json]` — requires at least one of `--head`, `--tail`, or `--since`; output is derived from Pi session JSON/JSONL, not terminal screen text or `hc read`
 - `subagent interrupt <id> [--reason <text>] [--json]`
 - `subagent kill <id> [--reason <text>] [--json]`
 - `subagent rm <id> [--json]`
+- `subagent claim <id> [--json]` — explicitly mark an existing terminal for subagent management
+- `subagent show <id> [--json]` / `subagent hide <id> [--json]` — change a marked terminal's App visibility
 
 ## List filters
 

@@ -6,6 +6,26 @@ Define the subagent orchestration model for Pi **through the Herdr App**.
 This is **not** a Pi TUI design.
 It is a design note for a Pi extension that makes subagents **observable**, **communicative**, and **reviewable in Herdr App**.  This is different from `herdr` the CLI/TUI. Don't confuse the two.
 
+## Management marker
+
+The management boundary is exactly `labels.subagent='true'`. All CLI/tool launch
+paths set this reserved marker; caller labels cannot override it. Lists include
+only marked terminals, and every terminal-targeting inspect, session, lifecycle
+and visibility operation checks the marker before side effects or transcript
+reads, including self/default targets. `status.app` is runtime information, not
+ownership. Manual Pi and older bootstrap launches remain excluded until claimed.
+
+Subagent deliberately manages only its own goods; it is not a general terminal
+manager. Limited visibility and ownership are intentional, not runtime discovery
+heuristics.
+
+`subagent_claim({id})` and `subagent claim <id> --agent` are the explicit,
+human-directed adoption exception:
+resolve an existing (possibly unmarked) terminal and set only `subagent=true`,
+idempotently. Do not launch, attach, change its parent or alter its runtime.
+Parent/caller references are relationships, not managed targets, and may be
+unmarked. The universal `--agent` CLI flag is accepted by every command.
+
 ## Core idea
 
 Subagents should not disappear the moment they finish.
@@ -146,7 +166,7 @@ Lists subagents. Optionally narrow to the current session's children or a suppli
 #### Parameters
 - `parentId?: string`
   - Optional parent id to list children for.
-  - When omitted, lists everything.
+  - When omitted, lists all marked subagents.
 - `self?: boolean`
   - When `true`, list children of the current session.
 - `since?: string`
@@ -336,6 +356,7 @@ Do not add more tools unless they are clearly required for the simple parent/chi
 
 The current minimal surface is enough:
 - `subagent`
+- `subagent_claim`
 - `subagent_agent`
 - `subagent_list`
 - `subagent_session`

@@ -7,6 +7,8 @@ import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
 	agentSubagent as coreAgentSubagent,
+	claimSubagent as coreClaimSubagent,
+	resolveSubagentTerminal,
 	formatDisplayPath,
 	interruptSubagent as coreInterruptSubagent,
 	killSubagent as coreKillSubagent,
@@ -358,6 +360,7 @@ async function spawnInteractiveKeepSubagent(input: {
 					"subagent.name": input.name,
 					"subagent.mode": "keep",
 					...(input.labels ?? {}),
+					subagent: "true",
 				});
 
 				if (!input.noNotify) await presentTerminal(parsed.address, cwd);
@@ -455,7 +458,7 @@ child.on('error',e=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringi
 child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({stdout,stderr,exitCode,signal}));process.exitCode=exitCode||0});`);
 			const args = ["run", "--json", "--bg", "--keep", "--outlive-parent", ...(options.parentId ? ["--parent", options.parentId] : ["--no-parent"]), "--name", options.name, "--cwd", options.cwd, process.execPath, runnerPath];
 			const launched = await runHcJson<{ address: string }>(args);
-			await labelTerminal(launched.address, { ...options.labels, "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
+			await labelTerminal(launched.address, { ...options.labels, subagent: "true", "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
 			if (!options.background) await presentTerminal(launched.address, options.cwd);
 			await writeFile(gateFile, "ready", { mode: 0o600 });
 			let output;
@@ -655,7 +658,7 @@ function readSessionPayload(input: {
 }
 
 async function stopOrKillTerminal(id: string, kind: "interrupt" | "kill"): Promise<TerminalRecord> {
-	const target = await resolveTerminalRecord(id);
+	const target = await resolveSubagentTerminal(id);
 	const command = kind === "interrupt" ? "interrupt" : "kill";
 	const result = await runHc([command, target.address]);
 	if (result.exitCode !== 0) {
@@ -707,7 +710,7 @@ export default function (pi: ExtensionAPI) {
 			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for bootstrap commands; profiles load by default on Windows." })),
 			mode: Type.Optional(Type.Union([Type.Literal("interactive"), Type.Literal("batch")], { description: "Interactive (the default) keeps the subagent session around after the task finishes; batch runs one-shot and returns output." })),
 			background: Type.Optional(Type.Boolean({ description: "Launch without Herdr-visible presentation. Defaults to false." })),
-			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata for Herdr App." }))),
+			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata for Herdr App. subagent=true is reserved and cannot be overridden." }))),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
@@ -733,7 +736,7 @@ export default function (pi: ExtensionAPI) {
 			// Best-effort caller identity for reporting: never block a launch on it.
 			let callerTid: string | undefined;
 			try { callerTid = await resolveCurrentTerminalAddress(); } catch { callerTid = undefined; }
-			const labels = { ...(params.labels ?? {}) };
+			const labels: Record<string, string> = { ...(params.labels ?? {}), subagent: "true" };
 			delete labels.parentId;
 			delete labels["subagent.parentId"];
 			delete labels["herdr.space"];
@@ -851,6 +854,17 @@ export default function (pi: ExtensionAPI) {
 				},
 			};
 			});
+		},
+	});
+
+	pi.registerTool({
+		name: "subagent_claim",
+		label: "Subagent Claim",
+		description: "Explicitly opt an existing terminal into subagent management by setting labels.subagent=true. Idempotent; does not launch, attach, or change its parent.",
+		parameters: Type.Object({ id: Type.String({ description: "Existing terminal address/name to claim, including an unmarked terminal." }) }),
+		async execute(_toolCallId, params) {
+			const result = await coreClaimSubagent(params.id);
+			return { content: [{ type: "text", text: `Claimed subagent ${result.id}.` }], details: result };
 		},
 	});
 
@@ -976,7 +990,7 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const currentId = await resolveCurrentTerminalAddress();
-			const target = await resolveTerminalRecord(params.id);
+			const target = await resolveSubagentTerminal(params.id);
 			forbidSelfAction(currentId, target.address, "remove");
 			const result = await coreRmSubagent(target.address);
 			const stateBits = [
@@ -1005,7 +1019,7 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate) {
 			const currentId = await resolveCurrentTerminalAddress();
-			const target = await resolveTerminalRecord(params.id);
+			const target = await resolveSubagentTerminal(params.id);
 			forbidSelfAction(currentId, target.address, "interrupt");
 			const result = await coreInterruptSubagent(target.address, { reason: params.reason });
 			return {
@@ -1026,7 +1040,7 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate) {
 			const currentId = await resolveCurrentTerminalAddress();
-			const target = await resolveTerminalRecord(params.id);
+			const target = await resolveSubagentTerminal(params.id);
 			forbidSelfAction(currentId, target.address, "kill");
 			const result = await coreKillSubagent(target.address, { reason: params.reason });
 			return {

@@ -7,6 +7,21 @@ This repo's subagent launcher has a shell detail worth remembering:
 - Non-PowerShell interactive-mode shells hand back to an interactive shell after Pi exits, so the pane stays open.
 - You can force the shell with `SUBAGENT_INIT_SHELL=pwsh|zsh|bash|sh`.
 
+## Management ownership
+
+CLI and tool launches reserve and set `labels.subagent='true'`, including bootstrap,
+background, interactive and batch launches. Caller labels cannot override it.
+Only marked terminals appear in lists or may be inspected, read, interrupted,
+killed, shown, hidden or removed (including self/default targets). `status.app`
+only describes the running application; manual Pi sessions are not subagents.
+
+Opt an existing terminal in explicitly with `subagent claim <id> --agent` or
+`subagent_claim({id: '<id>'})`. Claim is idempotent and changes only the marker:
+no launch, attachment, parent change or runtime change. Existing manual/legacy
+terminals remain excluded until claimed. Parent/caller references can still be
+unmarked; authorization applies to the managed target, not its relationships.
+Every CLI command accepts the universal `--agent` bookkeeping flag.
+
 ## Ended terminal cleanup
 
 Sweep is no longer a subagent CLI command or Pi tool. Use the standalone `sweep`

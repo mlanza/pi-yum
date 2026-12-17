@@ -3,11 +3,13 @@ const assert=require('node:assert/strict');
 const {execFileSync,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
 
-for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'launch']) {
+for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'launch', 'claim']) {
  test(`Deno CLI ${command || 'root'} help exits cleanly`,()=>{
-  const output=execFileSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','--allow-run','subagent/subagent.ts',...(command?[command]:[]),'--help'],{encoding:'utf8',timeout:30000});
+  const output=execFileSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','--allow-run','subagent/subagent.ts',...(command?[command]:[]),'--agent','--help'],{encoding:'utf8',timeout:30000});
   const plain=output.replace(/\x1b\[[0-9;]*m/g,'');
   assert.match(plain,/Usage:/);
+  assert.match(plain,/--agent/);
+  if(command==='claim') assert.match(plain,/does not launch, attach/);
   assert.ok(plain.includes(`subagent${command?' '+command:''}`));
   if(command==='env') {
    assert.match(plain,/subagent env/);
@@ -51,7 +53,7 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
  });
 }
 for (const args of [
- ['sweep'], ['launch'], ['launch','--mode','interactive','--max','0'], ['launch','--mode','bogus','--prompt','test'], ['launch','--keep','--prompt','test'], ['launch','--dubbed','x','--prompt','test'], ['launch','--tid','x','--prompt','test'], ['launch','--init','echo hi','--prompt','test'], ['launch','--name','bad name'], ['launch','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'],
+ ['sweep'], ['launch'], ['launch','--mode','interactive','--max','0'], ['launch','--mode','bogus','--prompt','test'], ['launch','--keep','--prompt','test'], ['launch','--dubbed','x','--prompt','test'], ['launch','--tid','x','--prompt','test'], ['launch','--init','echo hi','--prompt','test'], ['launch','--name','bad name'], ['launch','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'], ['claim'],
  ['session','t1'], ['session','t1','--head','nope'], ['session','t1','--head','1.5'],
  ['session','t1','--head','-1'], ['session','t1','--tail','-1'],
  ['session','t1','--tail','1','--format','bogus'],

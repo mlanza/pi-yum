@@ -20,6 +20,7 @@ function harness(options = {}) {
  const readyAgents = new Set();
  let presented = false, createdSpace = false;
  const records = options.records ?? [{ address: 'owner', name: 'owner' }, { address: 'peer', parent: null }, { address: 'child', parent: 'owner' }, { address: 'grandchild', parent: 'child' }];
+ if (!options.preserveMarkers) for (const record of records) record.labels = { ...record.labels, subagent: 'true' };
  const spawn = (command, args) => {
   calls.push(args);
   if (command === 'herdr-app' && args[1] === 'space.new') createdSpace = true;
@@ -52,6 +53,13 @@ function harness(options = {}) {
     data = JSON.stringify({ started: true });
    }
    if (args[0] === 'get') data = readyAgents.has(args.at(-1)) ? JSON.stringify({ address: args.at(-1), state: 'live', status: { app: 'pi', state: 'idle' } }) : JSON.stringify(records.find(r => r.address === args.at(-1)) ?? { address: args.at(-1) });
+   if (args[0] === 'label') {
+    const record = records.find(r => r.address === args[1]);
+    if (record) for (const pair of args.slice(2)) {
+     const index = pair.indexOf('=');
+     record.labels = { ...record.labels, [pair.slice(0,index)]: pair.slice(index+1) };
+    }
+   }
    if (args[0] === 'ls') data = JSON.stringify({ terminals: records });
    if (command === 'herdr-app' && args[1] === 'space.new') data = JSON.stringify({space:'space-1',tab:'bootstrap-tab',terminal:'bootstrap'});
    if (command === 'herdr-app' && args[0] === 'ls') data = JSON.stringify({ spaces: options.spaces && !presented && !createdSpace ? options.spaces : options.noSpace && !createdSpace ? [] : [{ id:'space-1',folder:options.spaceFolder ?? process.cwd(),tabs: [{id:'bootstrap-tab',terminals: options.visible ? options.visible.map(id=>({terminal:id,pane:'pane-'+id})) : presented ? [{ terminal: 'new-agent', pane: 'pane-1' }] : [] }] }] });
@@ -102,12 +110,14 @@ function harness(options = {}) {
 }
 for (const parent of [undefined, 'owner']) checkpoint('launch', `launch ownership: ${parent ?? 'peer'}`, async () => {
  const { calls, tools, prompts } = harness();
- const result = await tools.subagent.execute('', { mode: 'interactive', name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged' } }, undefined, undefined, { cwd: process.cwd() });
+ const result = await tools.subagent.execute('', { mode: 'interactive', name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged', subagent: 'false' } }, undefined, undefined, { cwd: process.cwd() });
  const run = calls.find(a => a[0] === 'run');
  assert.equal(run.includes('--no-parent'), parent === undefined);
  assert.equal(run.includes('--parent'), parent !== undefined);
  assert.equal(result.details.parentId, parent === undefined ? undefined : 'owner');
  const label = calls.find(a => a[0] === 'label');
+ assert.ok(label.includes('subagent=true'));
+ assert.equal(result.details.labels.subagent, 'true');
  assert.equal(label.some(a => a.startsWith('subagent.parentId=')), parent !== undefined);
  assert.equal(result.details.keep, true);
  assert.equal(result.details.callerTid, 'owner');
@@ -240,6 +250,73 @@ checkpoint('filters', 'global discovery includes peers; ownership filters exclud
  assert.equal((await core.listSubagents({})).records.length, 4);
  assert.deepEqual(Array.from((await core.listSubagents({ parentId: 'owner', descendants: true })).records, r => r.id), ['child', 'grandchild']);
 });
+checkpoint('filters', 'marker alone authorizes management; manual Pi and bootstrap terminals stay excluded', async () => {
+ const records = [
+  {address:'manual',name:'manual-pi',state:'live',status:{app:'pi',state:'done'}},
+  {address:'bootstrap',state:'live',labels:{'subagent.name':'worker','subagent.mode':'keep'}},
+  {address:'false-marker',state:'live',labels:{subagent:'false'}},
+  {address:'marked-shell',parent:'manual',state:'live',labels:{subagent:'true'},status:{app:'shell'}},
+ ];
+ const h = harness({records,preserveMarkers:true});
+ assert.deepEqual(Array.from((await h.core.listSubagents({})).records,r=>r.id),['marked-shell']);
+ assert.deepEqual(Array.from((await h.core.listSubagents({parentId:'manual'})).records,r=>r.id),['marked-shell']);
+ for (const id of ['manual','manual-pi','bootstrap','false-marker']) {
+  for (const fn of ['rmSubagent','interruptSubagent','killSubagent','showSubagent','hideSubagent']) {
+   await assert.rejects(h.core[fn](id),/not a subagent.*claim/);
+  }
+  await assert.rejects(h.core.agentSubagent({id}),/not a subagent.*claim/);
+  await assert.rejects(h.core.sessionSubagent({id,tail:1}),/not a subagent.*claim/);
+  for (const name of ['subagent_rm','subagent_interrupt','subagent_kill','subagent_agent','subagent_session']) {
+   await assert.rejects(h.tools[name].execute('',{id,tail:1},undefined,undefined,{cwd:process.cwd(),sessionManager:{getSessionFile(){}}}),/not a subagent.*claim/);
+  }
+ }
+ await assert.rejects(h.core.agentSubagent({self:true,currentTerminalId:'manual'}),/not a subagent/);
+ await assert.rejects(h.core.sessionSubagent({id:'self',tail:1,currentTerminalId:'manual'}),/not a subagent/);
+ assert.ok(!h.calls.some(a=>['label','rm','interrupt','kill','send','run'].includes(a[0])));
+ assert.equal((await h.core.agentSubagent({id:'marked-shell'})).id,'marked-shell');
+});
+checkpoint('filters', 'session aliases cannot bypass ownership and marked self transcripts still work', async () => {
+ const dir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'subagent-owned-session-'));
+ const file=require('node:path').join(dir,'session.jsonl');
+ fs.writeFileSync(file,JSON.stringify({type:'session',id:'pi-session-id',cwd:process.cwd()})+'\n'+JSON.stringify({type:'message',timestamp:'2026-12-17T00:00:00Z',message:{role:'assistant',content:'owned transcript'}})+'\n');
+ try {
+  for (const marked of [false,true]) {
+   const h=harness({records:[{address:'terminal',state:'live',labels:marked?{subagent:'true'}:{}}],preserveMarkers:true,getResult:()=>({exitCode:1,stderr:'not found'})});
+   const context={tail:1,currentTerminalId:'terminal',currentSessionFile:file};
+   if (marked) {
+    assert.match((await h.core.sessionSubagent({id:'self',...context})).text,/owned transcript/);
+    assert.match((await h.core.sessionSubagent({id:'pi-session-id',...context})).text,/owned transcript/);
+   } else {
+    await assert.rejects(h.core.sessionSubagent({id:'self',...context}),/not a subagent/);
+    await assert.rejects(h.core.sessionSubagent({id:'pi-session-id',...context}),/No marked subagent terminal/);
+   }
+  }
+ } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
+checkpoint('filters', 'claim explicitly marks an existing terminal idempotently without changing relationships or runtime', async () => {
+ const records=[{address:'manual',state:'live',parent:'owner',keep:true,labels:{custom:'unchanged'}}];
+ const h=harness({records,preserveMarkers:true});
+ const result=await h.tools.subagent_claim.execute('',{id:'manual'});
+ assert.equal(result.details.labels.subagent,'true');
+ await h.core.claimSubagent('manual');
+ assert.deepEqual(h.calls.filter(a=>a[0]==='label').map(a=>Array.from(a)),[['label','manual','subagent=true']]);
+ assert.equal(records[0].parent,'owner');
+ assert.equal(records[0].keep,true);
+ assert.equal(records[0].labels.custom,'unchanged');
+ assert.equal((await h.core.listSubagents({})).records.length,1);
+ assert.ok(!h.calls.some(a=>['run','attach','send','rm','kill','interrupt'].includes(a[0])));
+});
+for (const cli of [false,true]) for (const keep of [false,true]) checkpoint('launch', `reserved marker survives forged labels and unmarked parent (cli=${cli}, keep=${keep})`,async()=>{
+ const h=harness({records:[{address:'manual',state:'live'}],preserveMarkers:true});
+ const params={keep,mode:keep?'interactive':'batch',name:'marker-worker',prompt:'Wait.',parent:'manual',labels:{subagent:'false'}};
+ const result=cli?await h.cli.launchSubagent(params):await launch(h,params);
+ assert.equal(cli?result.labels.subagent:result.details.labels.subagent,'true');
+ assert.ok(h.calls.some(a=>a[0]==='label'&&a.includes('subagent=true')));
+ assert.ok(!h.calls.some(a=>a[0]==='label'&&a.includes('subagent=false')));
+ const run=h.calls.find(a=>a[0]==='run');
+ assert.equal(run[run.indexOf('--parent')+1],'manual');
+});
+
 const launch = (h, params = {}) => h.tools.subagent.execute('', {mode:'interactive',name:'worker',prompt:'Wait.',...params}, undefined, undefined, {cwd:process.cwd()});
 checkpoint('launch', 'dissolve launches selected harness directly while preserving startup mode', async () => {
  const h=harness();await launch(h,{dissolve:true,harness:'custom-pi',submit:false});

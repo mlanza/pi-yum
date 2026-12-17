@@ -2,7 +2,7 @@
 
 import { Command, EnumType } from "jsr:@cliffy/command@1.2.1";
 import { Table } from "jsr:@cliffy/table@1.0.0";
-import { agentSubagent, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
+import { claimSubagent, agentSubagent, hideSubagent, showSubagent, interruptSubagent, killSubagent, listSubagents, resolveCurrentSessionFile, resolveCurrentTerminalAddress, rmSubagent, sessionSubagent, SUBAGENT_STATES, type SubagentState, type SessionFormat } from "./subagent-core.ts";
 import { subagentEnvRows } from "./env.ts";
 import { THINKING_LEVELS, type ThinkingLevel } from "./harness.ts";
 
@@ -86,6 +86,12 @@ async function sessionCommand(opts: JsonOptions & { head?: number; tail?: number
  printTable(result);
 }
 
+async function claimCommand(opts: JsonOptions | void, id: string) {
+ const result = await claimSubagent(id);
+ if (wantsJson(opts)) return printJson(result);
+ printTable(result);
+}
+
 async function removeCommand(opts: JsonOptions | void, id: string) {
  const result = await rmSubagent(id);
  if (wantsJson(opts)) return printJson(result);
@@ -132,10 +138,11 @@ async function hideCommand(opts: JsonOptions | void, id: string) {
 const command = new Command()
  .name("subagent")
  .version("0.1.0")
- .description("Inspect and manage subagents in Herdr App.")
+ .description("Inspect and manage terminals marked labels.subagent=true in Herdr App. Use claim to opt in an existing terminal.")
  .type("outputFormat", new EnumType(["table", "json"] as const), { global: true })
  .globalOption("--format <format:outputFormat>", "Output format.", { default: "table" as const })
  .globalOption("--json", "Shortcut for --format json.")
+ .globalOption("--agent", "Identify an agent caller (accepted by every command).")
  .action(() => command.showHelp());
 
 command.command("launch", new Command()
@@ -158,7 +165,7 @@ command.command("launch", new Command()
  .option("--submit <value:boolean>", "Submit the startup prompt; false stages it and requires interactive mode.", { default: true })
  .option("--mode <mode:launchMode>", "Interactive (the default) leaves the agent available for follow-up; batch waits for completion and returns output.", { default: "interactive" as const })
  .option("--background", "Launch without a pane in Herdr App.", { default: false })
- .option("--label <label:string>", "Bookkeeping key=value; repeat for multiple labels.", { collect: true })
+ .option("--label <label:string>", "Bookkeeping key=value; repeat for multiple labels. subagent=true is reserved and cannot be overridden.", { collect: true })
  .option("--pi-binary <path:string>", "Pi executable; defaults to SUBAGENT_PI_BINARY or pi on PATH.")
  .example("One-shot review", "subagent launch --mode batch --prompt 'Review the changes' --format json")
  .example("Owned persistent worker", "subagent launch --parent t13x --name reviewer --prompt 'Review the changes'")
@@ -235,13 +242,23 @@ command.command("hide", new Command()
  .example("Hide", "subagent hide t6f")
  .action(hideCommand));
 
+command.command("claim", new Command()
+ .description("Explicitly opt an existing terminal into subagent management by setting labels.subagent=true. Idempotent; does not launch, attach, or change its parent.")
+ .arguments("<id:string>")
+ .example("Claim a manual Pi terminal", "subagent claim t91 --agent")
+ .action(claimCommand));
+
 command.command("rm", new Command()
  .description("Remove a finished subagent artifact.")
  .arguments("<id:string>")
  .example("Remove", "subagent rm t7b")
  .action(removeCommand));
 
-command.parse(Deno.args).catch(error => {
+// Cliffy's standalone help/version options reject bookkeeping flags. Agent identity
+// has no parsing side effects, so permit it alongside these standalone requests.
+const argv = Deno.args.includes("--help") || Deno.args.includes("-h") || Deno.args.includes("--version")
+ ? Deno.args.filter(arg => arg !== "--agent") : Deno.args;
+command.parse(argv).catch(error => {
  console.error(error instanceof Error ? error.message : String(error));
  Deno.exit(1);
 });

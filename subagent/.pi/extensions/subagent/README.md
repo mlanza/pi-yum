@@ -2,6 +2,20 @@
 
 Pi extension for **Herdr App** subagent orchestration.
 
+## Management boundary
+
+All launches reserve and stamp `labels.subagent='true'`, including bootstrap,
+background, interactive and batch modes. Supplied labels cannot override the
+marker. Lists and all inspection/session/lifecycle/visibility commands reject
+unmarked targets, including self/default inspection. `status.app` describes the
+runtime only; manually started Pi and legacy terminals stay excluded.
+
+`subagent_claim({id})` / `subagent claim <id> --agent` explicitly opts an existing
+terminal in, idempotently setting only the marker. It does not launch, attach,
+change parents or alter the running process. This is the sole unmarked-target
+exception. Parent and caller relationship resolution may reference unmarked
+terminals. Every CLI command accepts `--agent`.
+
 ## Scope
 
 - This is **not** for the `herdr` CLI/TUI.
@@ -15,7 +29,7 @@ Pi extension for **Herdr App** subagent orchestration.
 - One-shot work still returns output directly and exits; omitted `parent` adds no ownership metadata.
 - Ownership label keys `parentId` and `subagent.parentId` are reserved and cannot be supplied through `labels`.
 - `subagent_agent` lets a session identify itself before interrupt/kill/rm.
-- `subagent_list` lists everything by default; child scopes, active state, cursor and hidden status compose with AND. CLI equivalents are `--parent`, `--self`, `--active`, `--since`, and `--hidden`; `--descendants` expands each child scope. Hidden means no pane in the current App roster, not just missing labels; an unselected space/tab is still visible. An unavailable roster is an error for hidden filtering.
+- `subagent_list` lists marked subagents by default; child scopes, active state, cursor and hidden status compose with AND. CLI equivalents are `--parent`, `--self`, `--active`, `--since`, and `--hidden`; `--descendants` expands each child scope. Hidden means no pane in the current App roster, not just missing labels; an unselected space/tab is still visible. An unavailable roster is an error for hidden filtering.
 - Keep-mode auto-injects the intercom-aware instructions needed for reviewable work.
 - All workers, including one-shots, are registered as Herdr core terminals. Workspace tabs must remain homogeneous: presentation groups workers by the workspace name (the resolved `cwd`'s final folder name), rather than accepting a differently named space with a stale matching folder. It prefers a local space matching name and folder, then name alone, then an unnamed space matching the folder; otherwise it creates a named space. Each worker gets its own tab. Name-only matching accommodates stale folder settings, but projects sharing a folder basename remain ambiguous. It verifies the worker has a pane before reporting success. New spaces use `focus: false`; worker launches never explicitly select a space/tab or focus a pane, so presentation does not pull the user away from their current work.
 - A new space needs a temporary initial terminal; its placeholder tab is closed only after the worker's tab is confirmed.
@@ -31,6 +45,7 @@ Pi extension for **Herdr App** subagent orchestration.
 ## Tools
 
 - `subagent` — launch a batch or interactive subagent
+- `subagent_claim` — explicitly mark an existing terminal for management, without launch/attach/parent changes
 - `subagent_env` — show the key environment knobs, a yes/no status, a short note, and the default without exposing values
 - `subagent_agent` — inspect the current session before lifecycle actions
 - `subagent_list` — list subagents, optionally narrowing to children

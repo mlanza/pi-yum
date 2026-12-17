@@ -213,6 +213,24 @@ export async function resolveTerminalRecord(id: string): Promise<TerminalRecord>
 	}
 }
 
+export function isSubagentTerminal(record: TerminalRecord): boolean {
+	return record.labels?.subagent === "true";
+}
+
+export async function resolveSubagentTerminal(id: string): Promise<TerminalRecord> {
+	const record = await resolveTerminalRecord(id);
+	if (!isSubagentTerminal(record)) {
+		throw new Error(`Terminal ${record.address} is not a subagent (labels.subagent must be 'true'). Use subagent claim ${record.address} to opt in explicitly.`);
+	}
+	return record;
+}
+
+export async function claimSubagent(id: string) {
+	const record = await resolveTerminalRecord(id);
+	if (!isSubagentTerminal(record)) await labelTerminal(record.address, { subagent: "true" });
+	return { ...terminalDetails({ ...record, labels: { ...record.labels, subagent: "true" } }), claimed: true };
+}
+
 export async function resolveCurrentTerminalAddress(currentTerminalId?: string): Promise<string> {
 	// Caller identity is not a terminal name/prefix or a list of candidate owners.
 	// A supplied identity must validate; never fall back to another terminal.
@@ -697,7 +715,26 @@ export async function sessionSubagent(options: {
 		throw new Error("subagent_session requires --head, --tail, or --since to avoid an unfiltered read.");
 	}
 
-	const { sessionFile, launch, parentSessionId } = await resolveSessionFileForTarget(options.id, {
+	// Authorize the terminal before reading any transcript, including self and Pi-session aliases.
+	let targetId = options.id === "self" ? await resolveCurrentTerminalAddress(options.currentTerminalId) : options.id;
+	let target: TerminalRecord | undefined;
+	try { target = await resolveTerminalRecord(targetId); } catch { /* A Pi session id may not be an hc reference. */ }
+	if (target) {
+		targetId = (await resolveSubagentTerminal(target.address)).address;
+	} else {
+		const candidates = (await listAllTerminals()).filter(isSubagentTerminal);
+		let matched: string | undefined;
+		for (const candidate of candidates) {
+			try {
+				const linked = await resolveSessionFileForTarget(candidate.address, options);
+				const header = (await readJsonlEntries(linked.sessionFile)).find(entry => entry.type === "session");
+				if (header?.id === options.id) { matched = candidate.address; break; }
+			} catch { /* Unlinked marked terminals cannot authorize this alias. */ }
+		}
+		if (!matched) throw new Error(`No marked subagent terminal is linked to session ${options.id}. Claim its terminal explicitly first.`);
+		targetId = (await resolveSubagentTerminal(matched)).address;
+	}
+	const { sessionFile, launch, parentSessionId } = await resolveSessionFileForTarget(targetId, {
 		cwd: options.cwd,
 		currentSessionFile: options.currentSessionFile,
 		currentTerminalId: options.currentTerminalId,
@@ -758,7 +795,7 @@ export async function agentSubagent(options: {
 		throw new Error("subagent_agent requires an id or --self.");
 	}
 
-	const record = await resolveTerminalRecord(targetId);
+	const record = await resolveSubagentTerminal(targetId);
 	const details = terminalDetails(record);
 	// Placement labels may outlive the pane; only the App roster establishes visibility.
 	const visible = await visibleTerminalIds().then(ids => ids.has(record.address)).catch(() => undefined);
@@ -820,6 +857,7 @@ export async function listSubagents(options: {
 	const scopes = parents.map(parent => new Set(selectTerminalRecords(all, parent, descendants).map(record => record.address)));
 	const filters: Array<(record: TerminalRecord) => boolean> = [
 		...scopes.map(scope => (record: TerminalRecord) => scope.has(record.address)),
+		record => isSubagentTerminal(record),
 		record => includeFinished || record.state === "live",
 		record => !options.inactive || record.state === "finished",
 		record => statuses.size === 0 || statuses.has(getTerminalState(record)),
@@ -846,19 +884,19 @@ export async function listSubagents(options: {
 }
 
 export async function showSubagent(id: string) {
- const record = await resolveTerminalRecord(id);
+ const record = await resolveSubagentTerminal(id);
  await setTerminalVisibility(record.address, true);
  return { ...terminalDetails(await resolveTerminalRecord(record.address)), visible: true };
 }
 
 export async function hideSubagent(id: string) {
- const record = await resolveTerminalRecord(id);
+ const record = await resolveSubagentTerminal(id);
  await setTerminalVisibility(record.address, false);
  return { ...terminalDetails(await resolveTerminalRecord(record.address)), visible: false };
 }
 
 export async function rmSubagent(id: string) {
-	const record = await resolveTerminalRecord(id);
+	const record = await resolveSubagentTerminal(id);
 	const result = await runHc(["rm", record.address]);
 	if (result.exitCode !== 0) {
 		throw new Error(`hc rm failed for ${record.address}: ${result.stderr || result.stdout}`.trim());
@@ -876,7 +914,7 @@ export async function rmSubagent(id: string) {
 }
 
 export async function interruptSubagent(id: string, options: { reason?: string } = {}) {
-	const record = await resolveTerminalRecord(id);
+	const record = await resolveSubagentTerminal(id);
 	const result = await runHc(["interrupt", record.address]);
 	if (result.exitCode !== 0) {
 		throw new Error(`hc interrupt failed for ${record.address}: ${result.stderr || result.stdout}`.trim());
@@ -890,7 +928,7 @@ export async function interruptSubagent(id: string, options: { reason?: string }
 }
 
 export async function killSubagent(id: string, options: { reason?: string } = {}) {
-	const record = await resolveTerminalRecord(id);
+	const record = await resolveSubagentTerminal(id);
 	const result = await runHc(["kill", record.address]);
 	if (result.exitCode !== 0) {
 		throw new Error(`hc kill failed for ${record.address}: ${result.stderr || result.stdout}`.trim());
@@ -954,6 +992,7 @@ export async function launchKeepSubagent(input: {
 					"subagent.name": input.name,
 					"subagent.mode": "keep",
 					...Object.fromEntries(Object.entries(input.labels ?? {}).filter(([key]) => key !== "parentId" && key !== "subagent.parentId")),
+					subagent: "true",
 				});
 				if (!input.background) await presentTerminal(parsed.address, cwd);
 				resolve({

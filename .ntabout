@@ -54,25 +54,57 @@ $ `you`
 $ `save --help`
 
 Usage:
-  save [--agent] [-m <subject> [-m <details> ...]] [--init [--file-cap <n>] [--kb-cap <n>]] [--allow] [--plan]
-  save ask [--agent] [--file-cap <n>] [--kb-cap <n>]
-  save status [--agent]
+  save [--agent] [-m <subject> [-m <explanation> ...]] [--plan]
+       [--allow] [-o <issue> ...]
+  save --init [--agent] [-m <subject> [-m <explanation> ...]]
+       [--allow] [--plan] [--file-cap <n>] [--kb-cap <n>]
+  save check [--agent] [--work] [--allow] [-o <issue> ...] [-ibp <prefix> ...]
+  save issues [<code>] [--agent]
+  save ignore [--agent] --pattern <pattern> [-p <pattern> ...]
   save --help
 
-Description:
-  save saves current work when the branch is allowed and work exists.
-  save treats the first -m as the commit subject and any later -m values as details.
-  save uses 🚀 when no message is supplied.
-  save --agent is universal; pass it on every call made by an agent.
-  save --agent requires -m and prefixes 🤖 to the subject.
-  save ask reports branch permission and warns about upstream changes.
-  save refuses behind or diverged branches after refreshing upstream information.
-  No upstream or a failed fetch does not block offline work; --allow only overrides branch permission.
-  save ask only applies the file and size caps outside a repo.
-  save status reports whether there is anything to save and whether other branches are still pending against the current branch.
-  --init prepends repo initialization after file and size safety checks.
-  --init refuses to run inside an existing git repository.
-  --init scans recursively and stops at 100 files or 100KB unless you raise the caps.
-  These initialization checks run only with --init; ask also checks caps outside repos.
-  --allow overrides the branch guard; --plan reports steps without changing files.
+Protocol: check before editing; assess reported issues; plan when useful;
+save last. check is silent/0 when clear, reports issues/1 otherwise.
+check --work additionally reports no-work when Git porcelain is empty.
+Save repeats the checks and blocks on any remaining issue after overrides. Existing work
+here is the pile to save, not a save blocker. No automatic merge, rebase, stash,
+reset, or reconciliation. Preserve work; propose best options first.
+
+Save stages eligible work from the current directory, commits, and pushes
+when a remote is usable and publication is needed. Local-only work is supported.
+An unreachable remote is a preflight concern; resolve it before saving.
+A push failure preserves the local commit; it never rolls back.
+Automatic .gitignore rules are limited to .env, .DS_Store, and node_modules/.
+Ignored files stay silent; other unignored sensitive files require attention.
+Tracked sensitive files require attention. Filename checks are not a secret scan.
+
+--agent is universal: agents pass it on every call. Actual agent saves require
+two nonblank -m values: subject and explanation. The subject gets 🤖.
+Plans do not require messages: use save --agent --plan to inspect the pile.
+Explain what changed and why, checks/results, and relevant decisions or remaining
+work. No minimum length. Human saves default to 🚀 without a message.
+--plan emits a flat Bash script containing only the side effects needed to save:
+optional init, ignore updates, staging, commit, and push. All queries run first;
+there are no checks, helpers, or conditionals in the script. Normal save executes
+that same text with bash -ex: trace commands with + and stop on failure.
+Clean local-only plans are empty; clean repos with unpublished commits can push
+without a new commit. Plans do not change project files or the index; assessment
+may fetch remote tracking information. Bash quoting preserves message contents.
+Provide -m values for an executable agent commit plan; message-free previews
+use SAVE_SUBJECT and SAVE_DETAILS environment-variable placeholders.
+Requires bash, pwsh, git, and save on PATH. Commands run in the caller's current
+directory; save never changes directory. The caller establishes the intended cwd.
+Only save check lists assessment issue codes and evidence. If any issue remains
+after overrides, save emits one exception message to stderr and exits 1.
+--override <issue>, -o <issue>: bypass only a named, overridable concern for this
+invocation. Repeat for multiple concerns. --allow = -o branch-denied.
+--ignored-branch-prefix <prefix>, -ibp <prefix>: repeat on save or save check.
+Ignore unmerged branches whose full names start with these case-sensitive literal
+prefixes. Defaults: archive, backup. Explicit values replace the defaults.
+This only filters other-branch concerns, not other checks or worktree safety.
+--init: initialize only outside a repo, after permission and read-only limits
+(default 100 files/100KB, honoring .gitignore). Agents ask the human first.
+.saverc in the current directory lists allowed branch wildcard patterns.
+See save check --help, save ignore --help, save issues --help, and
+save issues <code> for details.
 
