@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeCwd } from "./paths.ts";
 import { presentTerminal, requireHerdrWindow, withStationLock } from "./station.ts";
-import { resolveCurrentTerminalAddress, resolveTerminalRecord, formatDisplayPath } from "./subagent-core.ts";
+import { resolveCurrentTerminalAddress, resolveTerminalRecord, formatDisplayPath, ownershipLabels } from "./subagent-core.ts";
 import { prependDubbed, withInit } from "./init.ts";
 import { buildHarnessArgs, resolveHarness, type ThinkingLevel, validateShellOptions } from "./harness.ts";
 import { waitForStartupAck } from "./startup-ack.ts";
@@ -60,7 +60,7 @@ export async function launchSubagent(input: LaunchOptions) {
  // Best-effort caller identity for reporting: never block a launch on it.
  let callerTid: string | undefined;
  try { callerTid = await resolveCurrentTerminalAddress(input.currentTerminalId); } catch { callerTid = undefined; }
- const labels: Record<string, string> = { ...input.labels, subagent: "true", "subagent.relationship": parentId ? "child" : "peer" };
+ const labels: Record<string, string> = { ...input.labels, ...ownershipLabels(parentId) };
  for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
  return await withStationLock(cwd, async () => {
   if (!input.background) await requireHerdrWindow();

@@ -4,6 +4,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import { displayCwd, normalizeCwd, sameCwd } from "./paths.ts";
 import path from "node:path";
+import { accountingParent, ownershipLabels } from "./ownership.js";
+export { ownershipLabels } from "./ownership.js";
 
 export type TerminalRecord = {
 	address: string;
@@ -226,9 +228,7 @@ export async function resolveSubagentTerminal(id: string): Promise<TerminalRecor
 }
 
 export function subagentParentId(record: TerminalRecord): string | undefined {
-	if (record.labels?.["subagent.relationship"] === "peer") return undefined;
-	if (record.labels?.["subagent.relationship"] === "child") return record.labels["subagent.parentId"] || undefined;
-	return record.parent ?? undefined;
+	return accountingParent(record);
 }
 
 export async function adoptSubagent(id: string, options: { parent?: string; name?: string; labels?: Record<string, string> } = {}) {
@@ -239,8 +239,7 @@ export async function adoptSubagent(id: string, options: { parent?: string; name
 	if (parentId === record.address) throw new Error("A subagent cannot be its own parent.");
 	const labels: Record<string, string> = { ...options.labels };
 	for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
-	Object.assign(labels, { subagent: "true", "subagent.relationship": parentId ? "child" : "peer" });
-	if (parentId) labels["subagent.parentId"] = parentId;
+	Object.assign(labels, ownershipLabels(parentId));
 	if (options.name !== undefined) {
 		if (!/^[a-z][a-z0-9_-]{0,31}$/.test(options.name.trim())) throw new Error("Agent name must match ^[a-z][a-z0-9_-]{0,31}$.");
 		labels["subagent.name"] = options.name.trim();
@@ -1018,8 +1017,7 @@ export async function launchKeepSubagent(input: {
 					"subagent.name": input.name,
 					"subagent.mode": "keep",
 					...Object.fromEntries(Object.entries(input.labels ?? {}).filter(([key]) => key !== "parentId" && key !== "subagent.parentId")),
-					subagent: "true",
-					"subagent.relationship": input.parentId ? "child" : "peer",
+					...ownershipLabels(input.parentId),
 				});
 				if (!input.background) await presentTerminal(parsed.address, cwd);
 				resolve({

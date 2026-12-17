@@ -9,6 +9,7 @@ import {
 	agentSubagent as coreAgentSubagent,
 	adoptSubagent as coreAdoptSubagent,
 	resolveSubagentTerminal,
+	ownershipLabels,
 	formatDisplayPath,
 	interruptSubagent as coreInterruptSubagent,
 	killSubagent as coreKillSubagent,
@@ -360,8 +361,7 @@ async function spawnInteractiveKeepSubagent(input: {
 					"subagent.name": input.name,
 					"subagent.mode": "keep",
 					...(input.labels ?? {}),
-					subagent: "true",
-					"subagent.relationship": input.parentId ? "child" : "peer",
+					...ownershipLabels(input.parentId),
 				});
 
 				if (!input.noNotify) await presentTerminal(parsed.address, cwd);
@@ -459,7 +459,7 @@ child.on('error',e=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringi
 child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({stdout,stderr,exitCode,signal}));process.exitCode=exitCode||0});`);
 			const args = ["run", "--json", "--bg", "--keep", "--outlive-parent", ...(options.parentId ? ["--parent", options.parentId] : ["--no-parent"]), "--name", options.name, "--cwd", options.cwd, process.execPath, runnerPath];
 			const launched = await runHcJson<{ address: string }>(args);
-			await labelTerminal(launched.address, { ...options.labels, subagent: "true", "subagent.relationship": options.parentId ? "child" : "peer", "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
+			await labelTerminal(launched.address, { ...options.labels, ...ownershipLabels(options.parentId), "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
 			if (!options.background) await presentTerminal(launched.address, options.cwd);
 			await writeFile(gateFile, "ready", { mode: 0o600 });
 			let output;
@@ -737,7 +737,7 @@ export default function (pi: ExtensionAPI) {
 			// Best-effort caller identity for reporting: never block a launch on it.
 			let callerTid: string | undefined;
 			try { callerTid = await resolveCurrentTerminalAddress(); } catch { callerTid = undefined; }
-			const labels: Record<string, string> = { ...(params.labels ?? {}), subagent: "true", "subagent.relationship": parentId ? "child" : "peer" };
+			const labels: Record<string, string> = { ...(params.labels ?? {}), ...ownershipLabels(parentId) };
 			delete labels.parentId;
 			delete labels["subagent.parentId"];
 			delete labels["herdr.space"];
@@ -861,7 +861,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "subagent_adopt",
 		label: "Subagent Adopt",
-		description: "Adopt an existing terminal into subagent accounting. Like launch, omitted parent means peer; explicit parent means owned child. Idempotent; does not launch, attach, or change the running process or core parent.",
+		description: "Adopt an existing terminal into subagent accounting. Like launch, omitted parent means peer; explicit parent means owned child. Idempotent; does not launch, attach, or change the running process or core parent. Visual nesting requires the compatible App ownership adapter.",
 		parameters: Type.Object({
 			id: Type.String({ description: "Existing terminal address/name to adopt, including an unmarked terminal." }),
 			parent: Type.Optional(Type.String({ description: "Owner Herdr terminal address/name. Omit for an independent peer, as in launch." })),

@@ -19,6 +19,15 @@ It does not launch, attach or alter the running process. This is the sole unmark
 exception. Parent and caller relationship resolution may reference unmarked
 terminals. Every CLI command accepts `--agent`.
 
+## Visual contract
+
+Owned adoption must also show the child indented beneath its accounting parent;
+peer adoption removes former nesting. Shared `ownership.js` logic is used by
+launch, adoption, management scopes and the App adapter. Native-parent-only App
+layouts cannot fulfill this contract through labels alone. See
+[`visual-ownership.md`](../../../visual-ownership.md) for clone-based integration
+and screenshot verification. Core parent/process lifetime remains unchanged.
+
 ## Scope
 
 - This is **not** for the `herdr` CLI/TUI.

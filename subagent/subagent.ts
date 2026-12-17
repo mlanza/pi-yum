@@ -249,7 +249,7 @@ command.command("hide", new Command()
  .action(hideCommand));
 
 command.command("adopt", new Command()
- .description("Adopt an existing terminal into subagent accounting. Like launch, omitted --parent means peer; explicit --parent means owned child. Idempotent; does not launch, attach, or change the running process or core parent.")
+ .description("Adopt an existing terminal into subagent accounting. Like launch, omitted --parent means peer; explicit --parent means owned child. Idempotent; does not launch, attach, or change the running process or core parent. Visual nesting requires the compatible App ownership adapter.")
  .arguments("<id:string>")
  .option("--parent <id:string>", "Owner terminal address/name; omitted means independent peer, as in launch.")
  .option("--name <name:string>", "Stable subagent name for accounting; otherwise preserve the existing name.")

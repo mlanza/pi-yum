@@ -15,6 +15,7 @@ export const listSubagents=async options=>({options,records:[
  {id:'a',name:'shown',state:'idle',keep:true,visible:true,displayCwd:'cwd'},
  {id:'b',name:'hidden',state:'finished',keep:false,visible:false,displayCwd:'cwd'},
  {id:'c',name:'unchecked',state:'failed',keep:false,displayCwd:'cwd'}]});
+export const ownershipLabels=parent=>({subagent:'true','subagent.relationship':parent?'child':'peer'});
 export const formatDisplayPath=x=>x;
 export const resolveTerminalRecord=async id=>({address:id,state:'live'});
 export const resolveCurrentTerminalAddress=async()=> 'self';

@@ -33,6 +33,31 @@ the core terminal's parent, launching, attaching or altering its runtime.
 Parent/caller references are relationships, not managed targets, and may be
 unmarked. The universal `--agent` CLI flag is accepted by every command.
 
+## Visual ownership contract
+
+Adoption must synchronize the App's hierarchy as well as accounting. An owned
+child appears indented beneath its requested parent in the expanded Agents list;
+a peer does not remain nested beneath a former parent. Re-adoption with a new
+parent moves the visual relationship; repeated identical adoption is idempotent.
+Existing fold/rail/pin behavior still applies: verification uses an expanded,
+unfolded, unpinned family. This must not launch, restart, attach, move a pane,
+select a workspace/tab or change process lifetime.
+
+Launch and adoption share `ownershipLabels` in `ownership.js`. Management scopes
+and the visual projection share `accountingParent`: explicit ownership labels on
+marked terminals are authoritative; native core parent remains the fallback for
+ordinary terminals and older launches. `visual-ownership.js` projects this parent
+into the App's existing tree renderer without mutating core records, qualifies
+local parent IDs on remote machines, and cuts cycles defensively.
+
+The current core API has no reparent operation. Therefore this contract requires
+a compatible App consumer; label updates alone do not establish visual success.
+Use a personal cloned mod/layout, never edit shipped mods. See
+[`visual-ownership.md`](visual-ownership.md) for integration and rollback. Verify
+both accounting and a real App screenshot after integration. Do not announce
+visual synchronization when the active layout still uses a native-parent-only
+consumer; report that missing integration explicitly.
+
 ## Core idea
 
 Subagents should not disappear the moment they finish.

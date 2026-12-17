@@ -12,6 +12,11 @@ labels. Peer adoption clears stale accounting parent labels. These labels govern
 subagent listing and reported ownership, without changing the core terminal's
 parent, running process, attachment or App presentation. Adoption never launches.
 
+Visual nesting is also part of the contract: children appear beneath their
+accounting parent, while peers lose former nesting. A compatible App ownership
+adapter is required; labels alone do not establish visual success. See
+[`visual-ownership.md`](../visual-ownership.md) for installation and verification.
+
 Only adoption may target an unmarked terminal. Manual Pi and older launches stay
 excluded from other subagent commands until adopted.
 

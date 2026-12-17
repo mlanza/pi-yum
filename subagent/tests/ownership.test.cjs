@@ -82,6 +82,7 @@ function harness(options = {}) {
    if (id === '@earendil-works/pi-coding-agent') return { truncateHead: content => ({ content, truncated: false }) };
    if (id === 'typebox') return { Type: new Proxy({}, { get: () => (...args) => args }) };
    if (id.endsWith('subagent-core.ts')) return core;
+   if (id.endsWith('ownership.js')) return ownership;
    if (id.endsWith('station.ts')) return station;
    if (id.endsWith('paths.ts')) return paths;
    if (id.endsWith('env.ts')) return env;
@@ -92,6 +93,7 @@ function harness(options = {}) {
   }});
   return exports;
  };
+ const ownership = load('subagent/ownership.js');
  const paths = load('subagent/paths.ts');
  const env = load('subagent/env.ts');
  const ack = load('subagent/startup-ack.ts');

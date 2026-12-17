@@ -24,6 +24,17 @@ terminals remain excluded until adopted. Parent/caller references can still be
 unmarked; authorization applies to the managed target, not its relationships.
 Every CLI command accepts the universal `--agent` bookkeeping flag.
 
+## Visual ownership
+
+Adoption also requires App hierarchy synchronization: children indent beneath
+their accounting parent and peers lose former nesting. Launch/adopt and the App
+adapter share ownership logic in `ownership.js`; `visual-ownership.js` feeds the
+App's existing tree renderer without changing core parent or process lifetime.
+The active layout needs this adapter; labels alone are not visual success.
+See [visual-ownership.md](visual-ownership.md) for safe clone-based integration,
+verification and rollback. The verified personal layout on this machine is
+`subagent-kolczyk`, using the `subagent-agents` mod.
+
 ## Ended terminal cleanup
 
 Sweep is no longer a subagent CLI command or Pi tool. Use the standalone `sweep`
