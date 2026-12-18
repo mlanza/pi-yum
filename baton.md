@@ -66,7 +66,7 @@ percent = 76
 - **`pass-file`**: UTF-8 preparation request used by `/baton pass` in the current session. Omit it to use the built-in summary request below.
 - **`idle`**: positive number of seconds before an idle automatic check; defaults to `30`. Automatic checks also occur when an agent run settles, so this is not a mandatory delay before every warning.
 
-Relative content-file paths resolve against the directory of the TOML file that supplied that particular setting, before layers are merged—not the session working directory. An inherited path therefore retains its original base directory. Content files are reread when used. An unreadable preamble prevents session replacement; an unreadable or blank pass request prevents preparation.
+Content-file paths may be absolute, relative, or start with `~` (the user's home directory, or `~/…`; `~user` is not expanded). Relative paths resolve against the directory of the TOML file that supplied that particular setting, before layers are merged—not the session working directory. An inherited path therefore retains its original base directory. Content files are reread when used. An unreadable preamble prevents session replacement; an unreadable or blank pass request prevents preparation.
 
 ### Warning boundary: `[warn]`
 

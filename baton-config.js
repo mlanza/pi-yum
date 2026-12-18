@@ -13,6 +13,14 @@ enabled = true
 enabled = true
 `;
 
+// A leading ~ or ~/ (or ~\ on Windows) means the user's home directory.
+// Only the bare form is expanded; ~user is left alone.
+function expandHome(value, home) {
+  if (value === '~') return home;
+  if (/^~[\\/]/.test(value)) return resolve(home, value.slice(2));
+  return value;
+}
+
 function validate(config, final = false) {
   const allowed = ['preamble-file', 'pass-file', 'idle', 'warn', 'interrupt'];
   for (const key of Object.keys(config)) if (!allowed.includes(key)) throw new Error(`Unknown baton setting: ${key}`);
@@ -63,7 +71,7 @@ export function loadBatonConfig(path, cwd, home = homedir()) {
       const layer = parse(text);
       validate(layer);
       for (const key of ['preamble-file', 'pass-file']) {
-        if (layer[key] !== undefined) layer[key] = resolve(dirname(absolute), layer[key]);
+        if (layer[key] !== undefined) layer[key] = resolve(dirname(absolute), expandHome(layer[key], home));
       }
       for (const [key, value] of Object.entries(layer)) {
         if (key === 'warn' || key === 'interrupt') Object.assign(result[key], value);

@@ -37,6 +37,19 @@ test('paths are relative to config, thresholds are direct, and sections are inde
   assert.deepEqual(loadBatonConfig(undefined, f.cwd, f.home).warn, { enabled: true, percent: 72, tokens: 90000 });
 });
 
+test('content paths accept absolute, relative, and tilde forms', t => {
+  const f = fixture(t);
+  const absolute = join(f.cwd, 'absolute.md');
+  f.put(f.home, `preamble-file = "~/context.md"\npass-file = ${JSON.stringify(absolute)}`);
+  const config = loadBatonConfig(undefined, f.cwd, f.home);
+  assert.equal(config['preamble-file'], join(f.home, 'context.md'));
+  assert.equal(config['pass-file'], absolute);
+  f.put(f.cwd, 'pass-file = "request.md"');
+  assert.equal(loadBatonConfig(undefined, f.cwd, f.home)['pass-file'], join(f.cwd, 'request.md'));
+  f.put(f.cwd, 'pass-file = "~"');
+  assert.equal(loadBatonConfig(undefined, f.cwd, f.home)['pass-file'], f.home);
+});
+
 test('layers merge section keys, preserve path provenance, and permit disabling inherited limits', t => {
   const f = fixture(t);
   f.put(f.home, 'pass-file = "request.md"\n[warn]\npercent = 70\ntokens = 90000\n[interrupt]\npercent = 80');
