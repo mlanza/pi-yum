@@ -3,14 +3,14 @@ const assert=require('node:assert/strict');
 const {execFileSync,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
 
-for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'launch', 'adopt']) {
+for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill', 'rm', 'show', 'hide', 'spawn', 'adopt']) {
  test(`Deno CLI ${command || 'root'} help exits cleanly`,()=>{
   const output=execFileSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','--allow-run','subagent/subagent.ts',...(command?[command]:[]),'--agent','--help'],{encoding:'utf8',timeout:30000});
   const plain=output.replace(/\x1b\[[0-9;]*m/g,'');
   assert.match(plain,/Usage:/);
   assert.match(plain,/--agent/);
   if(command==='adopt') {
-   assert.match(plain,/does\s+not launch, attach/);
+   assert.match(plain,/does\s+not spawn, attach/);
    assert.match(plain,/--parent/);
    assert.match(plain,/--name/);
    assert.match(plain,/--label/);
@@ -34,14 +34,14 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
    assert.match(plain,/messages/);
    assert.doesNotMatch(plain,/--parent/);
   }
-  if(command==='launch') {
+  if(command==='spawn') {
    assert.match(plain,/--model/);
    assert.match(plain,/--thinking/);
    assert.match(plain,/--term/);
    assert.doesNotMatch(plain,/--max\b/);
    for (const flag of ['--dissolve','--background']) {
     const start=plain.search(new RegExp(`^\\s*${flag}\\b`,'m'));
-    assert.ok(start>=0,`${flag} missing from launch help`);
+    assert.ok(start>=0,`${flag} missing from spawn help`);
     assert.match(plain.slice(start),/^[^\n]*\(Default: false\)|^[^\n]*\n[^\n]*\(Default: false\)/,`${flag} help must show (Default: false)`);
    }
    assert.match(plain,/--mode[^\n]*\(Default: "interactive"/);
@@ -58,7 +58,7 @@ for (const command of ['', 'env', 'list', 'agent', 'session', 'interrupt', 'kill
  });
 }
 for (const args of [
- ['sweep'], ['launch'], ['launch','--mode','interactive','--max','0'], ['launch','--mode','bogus','--prompt','test'], ['launch','--keep','--prompt','test'], ['launch','--dubbed','x','--prompt','test'], ['launch','--tid','x','--prompt','test'], ['launch','--init','echo hi','--prompt','test'], ['launch','--name','bad name'], ['launch','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'], ['adopt'],
+ ['sweep'], ['spawn'], ['spawn','--mode','interactive','--max','0'], ['spawn','--mode','bogus','--prompt','test'], ['spawn','--keep','--prompt','test'], ['spawn','--dubbed','x','--prompt','test'], ['spawn','--tid','x','--prompt','test'], ['spawn','--init','echo hi','--prompt','test'], ['spawn','--name','bad name'], ['spawn','--thinking','bogus'], ['unknown'], ['list','--bogus'], ['list','--active-only'], ['list','--status','bogus'], ['list','extra'], ['kill'], ['rm'], ['interrupt'], ['show'], ['hide'], ['adopt'],
  ['session','t1'], ['session','t1','--head','nope'], ['session','t1','--head','1.5'],
  ['session','t1','--head','-1'], ['session','t1','--tail','-1'],
  ['session','t1','--tail','1','--format','bogus'],
@@ -76,19 +76,19 @@ test('Cliffy accepts all list flags together',()=>{
  assert.match(result.stderr,/Requires run access/);
 });
 test('Cliffy accepts --submit false alone (interactive is the default)',()=>{
- const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','launch','--submit','false','--prompt','test'],{encoding:'utf8',timeout:30000});
+ const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','spawn','--submit','false','--prompt','test'],{encoding:'utf8',timeout:30000});
  assert.equal(result.status,1);
  assert.match(result.stderr,/Requires (run|write) access/,'submit=false alone must pass validation and fail only at a permission boundary');
  assert.doesNotMatch(result.stderr,/submit=false requires/);
 });
-test('Cliffy rejects --submit false with --mode batch before any launch attempt',()=>{
- const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','launch','--submit','false','--mode','batch','--prompt','test'],{encoding:'utf8',timeout:30000});
+test('Cliffy rejects --submit false with --mode batch before any spawn attempt',()=>{
+ const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','spawn','--submit','false','--mode','batch','--prompt','test'],{encoding:'utf8',timeout:30000});
  assert.ok([1,2].includes(result.status),`expected a CLI error exit code, received ${result.status}`);
  assert.match(result.stderr,/submit=false requires interactive mode/);
  assert.doesNotMatch(result.stderr,/Requires run access/,'mode validation must fail before invoking the core');
 });
-test('Cliffy rejects --parent self with guidance before any launch attempt',()=>{
- const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','launch','--parent','self','--prompt','test'],{encoding:'utf8',timeout:30000});
+test('Cliffy rejects --parent self with guidance before any spawn attempt',()=>{
+ const result=spawnSync('deno',['run','--no-config','--no-lock','--allow-read','--allow-env','subagent/subagent.ts','spawn','--parent','self','--prompt','test'],{encoding:'utf8',timeout:30000});
  assert.ok([1,2].includes(result.status),`expected a CLI error exit code, received ${result.status}`);
  assert.match(result.stderr,/parent 'self' is no longer supported; omit --parent for a peer or pass the caller's tid explicitly/);
  assert.doesNotMatch(result.stderr,/Requires (run|write) access/);

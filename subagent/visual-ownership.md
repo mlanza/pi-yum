@@ -6,16 +6,16 @@ contract, not a separate cosmetic promise.
 
 ## Shared logic
 
-- `ownership.js`: `ownershipLabels(parentId)` is used by CLI/tool launch and
+- `ownership.js`: `ownershipLabels(parentId)` is used by CLI/tool spawn and
   adoption. `accountingParent(record)` is used by management scopes and visuals.
 - `visual-ownership.js`: `visualOwnership(terminals())` projects the accounting
   relationship into the same `parent` field the App's existing tree renderer
   consumes. It never mutates original records or changes process lifetime.
 - Marked child/peer labels are authoritative. Ordinary terminals and older
-  launches retain native parenting. Remote local IDs are qualified when their
+  spawns retain native parenting. Remote local IDs are qualified when their
   corresponding parent exists; cycles are cut to prevent infinite UI recursion.
 
-The current herdr-core schema has no reparent API. Launch supplies a native
+The current herdr-core schema has no reparent API. Spawn supplies a native
 parent; adoption supplies labels, so the App needs this small adapter. This
 changes visual/accounting ownership only, not core notifications or child waits.
 

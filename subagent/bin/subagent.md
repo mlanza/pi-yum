@@ -12,17 +12,17 @@ The shared launcher grants file-read/write, environment, subprocess, and native 
 
 ## Ownership boundary
 
-Every CLI command accepts `--agent`. Launch reserves and sets
+Every CLI command accepts `--agent`. Spawn reserves and sets
 `labels.subagent='true'`; supplied labels cannot override it. Lists and all
 terminal-targeting commands (including self inspection and session reads) accept
 only marked terminals. `status.app` is runtime information, not ownership.
 Manual Pi and legacy/bootstrap terminals are excluded until explicitly adopted.
 
 `subagent adopt <id> --agent` is the sole exception: it sets the marker and
-accounting relationship labels idempotently. Like launch, omitted `--parent`
+accounting relationship labels idempotently. Like spawn, omitted `--parent`
 means peer and explicit `--parent <owner>` means owned child; optional `--name`
 and repeatable `--label` provide bookkeeping. This changes subagent accounting,
-not the core parent, and does not launch, attach or touch its runtime. Parent and caller relationships may refer to
+not the core parent, and does not spawn, attach or touch its runtime. Parent and caller relationships may refer to
 unmarked terminals; only the managed target requires the marker.
 
 ## Commands

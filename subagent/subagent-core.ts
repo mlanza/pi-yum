@@ -261,7 +261,7 @@ export async function resolveCurrentTerminalAddress(currentTerminalId?: string):
 	// A supplied identity must validate; never fall back to another terminal.
 	const identity = currentTerminalId ?? process.env.HC_TERMINAL_ID;
 	const target = identity?.trim();
-	const help = "Pass an explicit parent terminal address, or launch from within the caller terminal so HC_TERMINAL_ID or hc inference can resolve it.";
+	const help = "Pass an explicit parent terminal address, or spawn from within the caller terminal so HC_TERMINAL_ID or hc inference can resolve it.";
 	if (identity !== undefined && !target) throw new Error(`Unable to resolve current terminal address: blank caller identity. ${help}`);
 	const result = await runHc(["get", "--json", ...(target ? [target] : [])]).catch((error) => {
 		throw new Error(`Unable to resolve current terminal address: ${String(error)}. ${help}`);
@@ -362,7 +362,7 @@ type JsonSessionEntry = {
 	[key: string]: unknown;
 };
 
-type ResolvedSessionLaunch = {
+type ResolvedSessionSpawn = {
 	name: string;
 	cwd?: string;
 	parentId?: string;
@@ -564,7 +564,7 @@ function toTextPreview(entry: JsonSessionEntry): string {
 	return JSON.stringify(entry);
 }
 
-async function findLaunchSessionInfo(entries: JsonSessionEntry[], currentSessionFile: string, targetId: string): Promise<{ launch: ResolvedSessionLaunch; parentSessionId: string }> {
+async function findSpawnSessionInfo(entries: JsonSessionEntry[], currentSessionFile: string, targetId: string): Promise<{ spawn: ResolvedSessionSpawn; parentSessionId: string }> {
 	const currentHeader = entries.find((entry) => entry.type === "session");
 	const parentSessionId = currentHeader?.id ?? path.basename(currentSessionFile).replace(/\.jsonl$/, "");
 	for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -574,17 +574,17 @@ async function findLaunchSessionInfo(entries: JsonSessionEntry[], currentSession
 		const details = entry.message.details;
 		if (!details) continue;
 		if (details.sessionId !== targetId && details.terminalId !== targetId) continue;
-		const launch = {
+		const spawn = {
 			name: typeof details.name === "string" ? details.name : targetId,
 			cwd: typeof details.cwd === "string" ? details.cwd : undefined,
 			parentId: typeof details.parentId === "string" ? details.parentId : undefined,
 		};
-		return { launch, parentSessionId };
+		return { spawn, parentSessionId };
 	}
-	throw new Error(`Unable to resolve launch metadata for subagent ${targetId} from ${currentSessionFile}.`);
+	throw new Error(`Unable to resolve spawn metadata for subagent ${targetId} from ${currentSessionFile}.`);
 }
 
-async function findChildSessionFile(options: { launch: ResolvedSessionLaunch; parentSessionId: string; currentSessionFile: string }) {
+async function findChildSessionFile(options: { spawn: ResolvedSessionSpawn; parentSessionId: string; currentSessionFile: string }) {
 	const root = getPiSessionsRoot();
 	const files = await collectJsonlFiles(root);
 	const matches: Array<{ filePath: string; headerTime: number }> = [];
@@ -599,19 +599,19 @@ async function findChildSessionFile(options: { launch: ResolvedSessionLaunch; pa
 		const header = entries.find((entry) => entry.type === "session");
 		if (!header) continue;
 		const userMessages = entries.filter((entry) => entry.type === "message" && (entry.message?.role === "user"));
-		const launchParentLine = `Parent session: ${options.parentSessionId}`;
-		const launchNameLine = `Name: ${options.launch.name}`;
-		const launchCwd = options.launch.cwd;
+		const spawnParentLine = `Parent session: ${options.parentSessionId}`;
+		const spawnNameLine = `Name: ${options.spawn.name}`;
+		const spawnCwd = options.spawn.cwd;
 		const matched = userMessages.some((entry) => {
 			const content = messageContentToText(entry.message?.content);
-			if (!content.includes(launchNameLine)) return false;
-			if (options.launch.parentId
-				? !content.includes(`Parent terminal: ${options.launch.parentId}`)
-					&& !content.includes(`Parent session: ${options.launch.parentId}`) && !content.includes(launchParentLine)
+			if (!content.includes(spawnNameLine)) return false;
+			if (options.spawn.parentId
+				? !content.includes(`Parent terminal: ${options.spawn.parentId}`)
+					&& !content.includes(`Parent session: ${options.spawn.parentId}`) && !content.includes(spawnParentLine)
 				: !content.includes("Relationship: peer (no owner)")) return false;
-			if (launchCwd) {
+			if (spawnCwd) {
 				const recordedCwd = content.match(/^Working directory: (.+)$/m)?.[1]?.trim();
-				if (!recordedCwd || !sameCwd(recordedCwd, launchCwd)) return false;
+				if (!recordedCwd || !sameCwd(recordedCwd, spawnCwd)) return false;
 			}
 			return true;
 		});
@@ -619,7 +619,7 @@ async function findChildSessionFile(options: { launch: ResolvedSessionLaunch; pa
 		matches.push({ filePath, headerTime: getEntryTimestamp(header) });
 	}
 	if (matches.length === 0) {
-		throw new Error(`Could not locate the Pi session JSONL for ${options.launch.name} (parent ${options.parentSessionId}).`);
+		throw new Error(`Could not locate the Pi session JSONL for ${options.spawn.name} (parent ${options.parentSessionId}).`);
 	}
 	matches.sort((a, b) => b.headerTime - a.headerTime || a.filePath.localeCompare(b.filePath));
 	return matches[0].filePath;
@@ -637,7 +637,7 @@ async function resolveSessionFileForTarget(targetId: string, options: SessionFil
 	if (targetId === "self" || targetId === currentSessionId || targetId === options.currentTerminalId) {
 		return {
 			sessionFile: currentFile,
-			launch: {
+			spawn: {
 				name: currentSessionId,
 				cwd: typeof currentHeader?.cwd === "string" ? currentHeader.cwd : options.cwd,
 				parentId: typeof currentHeader?.parentSession === "string" ? currentHeader.parentSession : undefined,
@@ -653,7 +653,7 @@ async function resolveSessionFileForTarget(targetId: string, options: SessionFil
 		const directSessionId = directHeader?.id ?? targetId;
 		return {
 			sessionFile: directSessionFile,
-			launch: {
+			spawn: {
 				name: directSessionId,
 				cwd: typeof directHeader?.cwd === "string" ? directHeader.cwd : options.cwd,
 				parentId: typeof directHeader?.parentSession === "string" ? directHeader.parentSession : undefined,
@@ -663,9 +663,9 @@ async function resolveSessionFileForTarget(targetId: string, options: SessionFil
 	}
 
 	try {
-		const { launch, parentSessionId } = await findLaunchSessionInfo(entries, currentFile, targetId);
-		const sessionFile = await findChildSessionFile({ launch, parentSessionId, currentSessionFile: currentFile });
-		return { sessionFile, launch, parentSessionId };
+		const { spawn, parentSessionId } = await findSpawnSessionInfo(entries, currentFile, targetId);
+		const sessionFile = await findChildSessionFile({ spawn, parentSessionId, currentSessionFile: currentFile });
+		return { sessionFile, spawn, parentSessionId };
 	} catch (error) {
 		const root = options.sessionDir?.trim() || getPiSessionsRoot();
 		for (const filePath of await collectJsonlFiles(root)) {
@@ -677,9 +677,9 @@ async function resolveSessionFileForTarget(targetId: string, options: SessionFil
 				continue;
 			}
 			try {
-				const { launch, parentSessionId } = await findLaunchSessionInfo(candidateEntries, filePath, targetId);
-				const sessionFile = await findChildSessionFile({ launch, parentSessionId, currentSessionFile: filePath });
-				return { sessionFile, launch, parentSessionId };
+				const { spawn, parentSessionId } = await findSpawnSessionInfo(candidateEntries, filePath, targetId);
+				const sessionFile = await findChildSessionFile({ spawn, parentSessionId, currentSessionFile: filePath });
+				return { sessionFile, spawn, parentSessionId };
 			} catch {
 				continue;
 			}
@@ -759,7 +759,7 @@ export async function sessionSubagent(options: {
 		if (!matched) throw new Error(`No marked subagent terminal is linked to session ${options.id}. Adopt its terminal explicitly first.`);
 		targetId = (await resolveSubagentTerminal(matched)).address;
 	}
-	const { sessionFile, launch, parentSessionId } = await resolveSessionFileForTarget(targetId, {
+	const { sessionFile, spawn, parentSessionId } = await resolveSessionFileForTarget(targetId, {
 		cwd: options.cwd,
 		currentSessionFile: options.currentSessionFile,
 		currentTerminalId: options.currentTerminalId,
@@ -778,11 +778,11 @@ export async function sessionSubagent(options: {
 
 	return {
 		id: options.id,
-		name: launch.name,
+		name: spawn.name,
 		state: "idle",
 		keep: true,
 		mode: "keep",
-		parentId: launch.parentId,
+		parentId: spawn.parentId,
 		sessionId: piSessionId,
 		terminalId: options.id,
 		piSessionId,
@@ -966,7 +966,7 @@ export async function killSubagent(id: string, options: { reason?: string } = {}
 	};
 }
 
-export async function launchKeepSubagent(input: {
+export async function spawnKeepSubagent(input: {
 	name: string;
 	prompt: string;
 	cwd?: string;

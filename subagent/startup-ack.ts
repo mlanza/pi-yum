@@ -27,7 +27,7 @@ export async function waitForStartupAck(address: string, promptPath: string, exp
    if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
    lastReadProblem = error instanceof SyntaxError ? "incomplete JSON" : "not published";
   }
-  if (Date.now() - started >= (options.timeoutMs ?? 30_000)) throw new Error(`Worker ${address} started, but did not acknowledge its ${expectedMode} prompt (${lastReadProblem}). Do not launch a duplicate.`);
+  if (Date.now() - started >= (options.timeoutMs ?? 30_000)) throw new Error(`Worker ${address} started, but did not acknowledge its ${expectedMode} prompt (${lastReadProblem}). Do not spawn a duplicate.`);
   await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 100));
  }
 }

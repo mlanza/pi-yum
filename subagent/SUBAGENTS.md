@@ -8,12 +8,12 @@ It is a design note for a Pi extension that makes subagents **observable**, **co
 
 ## Management marker
 
-The management boundary is exactly `labels.subagent='true'`. All CLI/tool launch
+The management boundary is exactly `labels.subagent='true'`. All CLI/tool spawn
 paths set this reserved marker; caller labels cannot override it. Lists include
 only marked terminals, and every terminal-targeting inspect, session, lifecycle
 and visibility operation checks the marker before side effects or transcript
 reads, including self/default targets. `status.app` is runtime information, not
-ownership. Manual Pi and older bootstrap launches remain excluded until adopted.
+ownership. Manual Pi and older bootstrap spawns remain excluded until adopted.
 
 Subagent deliberately manages only its own goods; it is not a general terminal
 manager. Limited visibility and ownership are intentional, not runtime discovery
@@ -22,14 +22,14 @@ heuristics.
 `subagent_adopt({id})` and `subagent adopt <id> --agent` are the explicit,
 human-directed adoption exception:
 resolve an existing (possibly unmarked) terminal and set `subagent=true` plus
-its subagent accounting relationship, idempotently. Parameters follow launch:
+its subagent accounting relationship, idempotently. Parameters follow spawn:
 omitted `parent` means an independent peer; explicit `parent` resolves the owner
 terminal and means an owned child. Optional `name` and `labels` provide the same
 bookkeeping. Reserved marker and relationship metadata cannot be forged through
 labels. Accounting uses `subagent.relationship=peer|child` and, for children,
 `subagent.parentId`; peer adoption clears stale accounting parent metadata.
 These labels govern subagent lists and reported parent identity, without changing
-the core terminal's parent, launching, attaching or altering its runtime.
+the core terminal's parent, spawning, attaching or altering its runtime.
 Parent/caller references are relationships, not managed targets, and may be
 unmarked. The universal `--agent` CLI flag is accepted by every command.
 
@@ -40,13 +40,13 @@ child appears indented beneath its requested parent in the expanded Agents list;
 a peer does not remain nested beneath a former parent. Re-adoption with a new
 parent moves the visual relationship; repeated identical adoption is idempotent.
 Existing fold/rail/pin behavior still applies: verification uses an expanded,
-unfolded, unpinned family. This must not launch, restart, attach, move a pane,
+unfolded, unpinned family. This must not spawn, restart, attach, move a pane,
 select a workspace/tab or change process lifetime.
 
-Launch and adoption share `ownershipLabels` in `ownership.js`. Management scopes
+Spawn and adoption share `ownershipLabels` in `ownership.js`. Management scopes
 and the visual projection share `accountingParent`: explicit ownership labels on
 marked terminals are authoritative; native core parent remains the fallback for
-ordinary terminals and older launches. `visual-ownership.js` projects this parent
+ordinary terminals and older spawns. `visual-ownership.js` projects this parent
 into the App's existing tree renderer without mutating core records, qualifies
 local parent IDs on remote machines, and cuts cycles defensively.
 
@@ -62,16 +62,16 @@ consumer; report that missing integration explicitly.
 
 Subagents should not disappear the moment they finish.
 
-The system should support two launch modes, plus an explicit presentation toggle:
+The system should support two spawn modes, plus an explicit presentation toggle:
 
 ### 1. One-shot mode
-- Launch with `-p`
+- Spawn with `-p`
 - The subagent completes its work and exits
 - No intercom coordination is required
 - Best for disposable, print-and-done tasks
 
 ### 2. Long-lived mode
-- Launch interactively (the default `--mode interactive`)
+- Spawn interactively (the default `--mode interactive`)
 - The subagent receives ownership instructions; pi-intercom supplies its own usage guidance. Owned children receive their parent's Herdr terminal address, a reporting/clarification duty, and a reminder to resolve that address to a Pi session before contacting it. Peers follow the task's coordination instructions.
 - The subagent stays around after completion
 - A human can inspect the finished work later in **Herdr App**
@@ -81,20 +81,20 @@ The system should support two launch modes, plus an explicit presentation toggle
 - `background?: boolean`
 - Default: `false`
 - `false` = present the subagent visibly in Herdr App when applicable
-- `true` = launch without Herdr-visible presentation
+- `true` = spawn without Herdr-visible presentation
 - This is independent of `mode`
 
 ## Subagent tools
 
-Keep the control surface simple. The extension should expose only the few tools needed for launching, inspecting, self-identifying, and removing observable subagents.
+Keep the control surface simple. The extension should expose only the few tools needed for spawning, inspecting, self-identifying, and removing observable subagents.
 
-### 1. `subagent`
+### 1. `subagent_spawn`
 Creates and starts an independent peer unless an owner is explicitly supplied.
 
 #### Parameters
 - `parent?: string`
   - Omit for an unowned peer. Interactive mode uses `hc run --no-parent`, without ownership labels or parent-reporting instructions.
-  - Supply the owner's Herdr terminal address/name explicitly for an owned child; Pi session IDs are not terminal addresses. `"self"` is not accepted. The caller's own tid is resolved best-effort internally (`HC_TERMINAL_ID`, then `hc` inference) and reported as `callerTid` on every launch result; if it cannot be resolved, `callerTid` is absent and the launch still succeeds.
+  - Supply the owner's Herdr terminal address/name explicitly for an owned child; Pi session IDs are not terminal addresses. `"self"` is not accepted. The caller's own tid is resolved best-effort internally (`HC_TERMINAL_ID`, then `hc` inference) and reported as `callerTid` on every spawn result; if it cannot be resolved, `callerTid` is absent and the spawn still succeeds.
   - Explicit ownership uses `hc run --parent <terminal>` and child/descendant listing follows that terminal relationship.
   - One-shot work still returns output directly and exits; omitted parent records no owner but does not detach the short-lived OS process.
   - Ownership label keys `parentId` and `subagent.parentId` are reserved.
@@ -133,9 +133,9 @@ Creates and starts an independent peer unless an owner is explicitly supplied.
   - Notebook term names to preload via `nt` bootstrap (`--terms <jsonArray>`). Omitted or empty arrays add nothing; blank term entries are rejected.
   - CLI: repeat `--term <name>`, e.g. `--term What --term "Two words"`.
 - `args?: string[]`
-  - Extra harness argv elements, in order, appended after synthesized `--model`, `--thinking`, and `--terms` flags. Not shell bootstrap; each string remains one argument through shell and direct launches, in interactive and batch modes. Empty strings are allowed; omitted/empty arrays add nothing.
+  - Extra harness argv elements, in order, appended after synthesized `--model`, `--thinking`, and `--terms` flags. Not shell bootstrap; each string remains one argument through shell and direct spawns, in interactive and batch modes. Empty strings are allowed; omitted/empty arrays add nothing.
   - Example: `args: ['--terms', '["What","Not"]']`.
-  - CLI: repeat `--arg <value>`. Use `--arg=--terms` for flag-like values. PowerShell example: `subagent launch --prompt 'Wait.' --harness nt --arg=--terms --arg='["What","Not"]'` (the harness must remain Pi-compatible).
+  - CLI: repeat `--arg <value>`. Use `--arg=--terms` for flag-like values. PowerShell example: `subagent spawn --prompt 'Wait.' --harness nt --arg=--terms --arg='["What","Not"]'` (the harness must remain Pi-compatible).
 - `harness?: string`
   - Pi-compatible executable name or path, shared by the extension and CLI (`--harness <executable>`).
   - Defaults to `SUBAGENT_PI_BINARY` when set, otherwise `pi`. An explicit value wins; blank values are rejected.
@@ -247,7 +247,7 @@ Returns the latest matching session record plus transcript data.
 
 #### Session identity linkage
 - The launcher must persist a link between the terminal address and the Pi session that created it.
-- The link should be stored on the terminal/agent record at launch time, ideally as:
+- The link should be stored on the terminal/agent record at spawn time, ideally as:
   - `piSessionId`
   - `piSessionFile`
 - `subagent_session` must resolve the target through that stored link first.
@@ -325,7 +325,7 @@ Forces termination immediately.
 
 ## What interactive mode means
 
-`--mode interactive` is the default launch mode for subagents.
+`--mode interactive` is the default spawn mode for subagents.
 
 It means:
 - keep the subagent session around after it finishes
@@ -343,7 +343,7 @@ Subagents should call `subagent_agent` with `self=true` before interrupt, kill, 
 `pi-intercom` is the **main communication channel** for long-lived subagents.
 
 The tool documentation should explain that parent and child communicate through intercom.
-The subagent launch prompt should include both:
+The subagent spawn prompt should include both:
 - the main task direction
 - the extra instructions needed to use `pi-intercom`
 
@@ -387,7 +387,7 @@ That way the subagent knows:
 Do not add more tools unless they are clearly required for the simple parent/child model.
 
 The current minimal surface is enough:
-- `subagent`
+- `subagent_spawn`
 - `subagent_adopt`
 - `subagent_agent`
 - `subagent_list`
@@ -396,7 +396,7 @@ The current minimal surface is enough:
 - `subagent_interrupt`
 - `subagent_kill`
 
-`subagent` should report how it launched the child (command + args, plus whether it was backgrounded or visibly presented).
+`subagent_spawn` should report how it spawned the child (command + args, plus whether it was backgrounded or visibly presented).
 
 `pi-intercom` remains the main communication channel between parent and child, so separate send/ask tools are not required in this spec.
 
@@ -406,7 +406,7 @@ The goal is not merely to run agents.
 The goal is to let a human **see what the agents did** and, if needed, continue the conversation after the work is complete.
 
 That means the extension needs a control surface for:
-- launching subagents
+- spawning subagents
 - keeping them around by default in interactive mode
 - binding them to intercom
 - making their work reviewable after completion in Herdr App
@@ -415,13 +415,13 @@ That means the extension needs a control surface for:
 
 The refined requirement is:
 
-> Build a Pi extension for subagent orchestration in **Herdr App**, with two launch modes: one-shot `-p` (`--mode batch`), or long-lived interactive mode (the default) with pi-intercom, so subagents remain inspectable after they finish.
+> Build a Pi extension for subagent orchestration in **Herdr App**, with two spawn modes: one-shot `-p` (`--mode batch`), or long-lived interactive mode (the default) with pi-intercom, so subagents remain inspectable after they finish.
 
 ## TODOs
 
-- DONE [#A] Spec and validate `model`, `thinking`, and `terms` flag construction for the Pi harness in [`launch.ts`](launch.ts) and [`index.ts`](.pi/extensions/subagent/index.ts) #S
+- DONE [#A] Spec and validate `model`, `thinking`, and `terms` flag construction for the Pi harness in [`spawn.ts`](spawn.ts) and [`index.ts`](.pi/extensions/subagent/index.ts) #S
 - DONE [#A] Wire `--model`, `--thinking`, and repeatable `--term` into CLI [`subagent.ts`](subagent.ts) and tool schema in [`index.ts`](.pi/extensions/subagent/index.ts) #S
-- DONE [#B] Add unit tests covering `model`, `thinking`, and `terms` across interactive, batch, bootstrap, and dissolve launch paths #S
-- DONE [#B] Promote `model`, `thinking`, and `terms` from Proposed to the `subagent` tool parameters spec in [`SUBAGENTS.md`](SUBAGENTS.md) #XS
-- DONE [#C] Add first-class `model`, `thinking`, and `terms` launch options to `subagent` tool and CLI #M #Elephant
+- DONE [#B] Add unit tests covering `model`, `thinking`, and `terms` across interactive, batch, bootstrap, and dissolve spawn paths #S
+- DONE [#B] Promote `model`, `thinking`, and `terms` from Proposed to the `subagent_spawn` tool parameters spec in [`SUBAGENTS.md`](SUBAGENTS.md) #XS
+- DONE [#C] Add first-class `model`, `thinking`, and `terms` spawn options to the `subagent_spawn` tool and CLI #M #Elephant
 

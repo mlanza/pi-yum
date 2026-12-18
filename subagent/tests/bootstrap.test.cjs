@@ -34,7 +34,7 @@ test('dissolve directly invokes Pi without setup',async()=>{
  assert.equal(await withInit(invocation,[],os.tmpdir(),{dissolve:true}),invocation);
  await assert.rejects(withInit(invocation,[' '],os.tmpdir(),{dissolve:true}),/must not be blank/);
 });
-for(const keep of [false,true]) for(const dissolve of [false,true]) test(`argv boundaries survive shell/direct launch (keep=${keep}, dissolve=${dissolve})`,{timeout:15000},async()=>{
+for(const keep of [false,true]) for(const dissolve of [false,true]) test(`argv boundaries survive shell/direct spawn (keep=${keep}, dissolve=${dissolve})`,{timeout:15000},async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-argv-'));
  const resultFile=path.join(folder,'argv.json');
  const args=['--terms','["What","Not"]','with spaces',"single ' and double \" quotes",'', '$literal; not shell'];
@@ -117,7 +117,7 @@ test('dissolve with bootstrap exits with Pi status even in interactive mode',asy
  } finally {fs.rmSync(folder,{recursive:true,force:true});}
 });
 
-test('no init still launches Pi through the resolved shell',async()=>{
+test('no init still spawns Pi through the resolved shell',async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'subagent-shell-test-'));
  try {
   const invocation=await withInit({command:process.execPath,args:['-e','console.log("PI_STARTED")']},[],folder,{noProfile:true});

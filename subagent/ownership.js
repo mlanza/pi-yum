@@ -1,4 +1,4 @@
-// Shared by launch, adoption, management scopes and the App's visual projection.
+// Shared by spawn, adoption, management scopes and the App's visual projection.
 export function ownershipLabels(parentId) {
  return {
   subagent: "true",

@@ -44,7 +44,7 @@ export async function setTerminalVisibility(terminal: string, visible: boolean):
  throw new Error(`Herdr App did not confirm terminal ${terminal} is ${visible ? "visible" : "hidden"}.`);
 }
 
-// A filesystem lock serializes launches from Pi processes sharing a cwd.
+// A filesystem lock serializes spawns from Pi processes sharing a cwd.
 export async function withStationLock<T>(cwd: string, run: () => Promise<T>): Promise<T> {
  const lock = path.join(os.tmpdir(), `pi-subagent-station-${createHash("sha256").update(key(cwd)).digest("hex")}.lock`);
  const started = Date.now();
@@ -101,5 +101,5 @@ export async function presentTerminal(terminal: string, cwd: string): Promise<st
   }
   await new Promise(resolve => setTimeout(resolve, 100));
  }
- throw new Error(`Worker ${terminal} is running, but Herdr App did not confirm its pane. Retry presentation; do not launch a duplicate worker.`);
+ throw new Error(`Worker ${terminal} is running, but Herdr App did not confirm its pane. Retry presentation; do not spawn a duplicate worker.`);
 }

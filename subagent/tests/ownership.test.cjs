@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const ts = require('../../node_modules/typescript');
 
-const CHECKPOINTS = ['filters', 'launch', 'presentation', 'prompt', 'workspace'];
+const CHECKPOINTS = ['filters', 'spawn', 'presentation', 'prompt', 'workspace'];
 const START_CHECKPOINT = process.env.SUBAGENT_TEST_START?.trim();
 function checkpoint(name, title, fn) {
  if (!START_CHECKPOINT) return test(title, fn);
@@ -107,12 +107,12 @@ function harness(options = {}) {
  const core = load('subagent/subagent-core.ts');
  const extension = load('subagent/.pi/extensions/subagent/index.ts', options.realResolver ? core : { ...core, resolveCurrentTerminalAddress: async () => 'owner' });
  extension.default({ registerTool(t) { tools[t.name] = t; } });
- const cli = load('subagent/launch.ts', core);
+ const cli = load('subagent/spawn.ts', core);
  return { calls, tools, core, station, prompts, cli, invocations };
 }
-for (const parent of [undefined, 'owner']) checkpoint('launch', `launch ownership: ${parent ?? 'peer'}`, async () => {
+for (const parent of [undefined, 'owner']) checkpoint('spawn', `spawn ownership: ${parent ?? 'peer'}`, async () => {
  const { calls, tools, prompts } = harness();
- const result = await tools.subagent.execute('', { mode: 'interactive', name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged', subagent: 'false' } }, undefined, undefined, { cwd: process.cwd() });
+ const result = await tools.subagent_spawn.execute('', { mode: 'interactive', name: 'worker', prompt: 'Wait.', parent, labels: { parentId: 'forged', 'subagent.parentId': 'forged', subagent: 'false' } }, undefined, undefined, { cwd: process.cwd() });
  const run = calls.find(a => a[0] === 'run');
  assert.equal(run.includes('--no-parent'), parent === undefined);
  assert.equal(run.includes('--parent'), parent !== undefined);
@@ -131,10 +131,10 @@ for (const parent of [undefined, 'owner']) checkpoint('launch', `launch ownershi
   assert.match(prompts[0].text, /terminal address is not a Pi session ID/);
  }
 });
-for (const cli of [false, true]) checkpoint('launch', `explicit parent reaches launch owner and callerTid is reported (cli=${cli})`, async () => {
+for (const cli of [false, true]) checkpoint('spawn', `explicit parent reaches spawn owner and callerTid is reported (cli=${cli})`, async () => {
  const h = harness({ realResolver:true, env:{HC_TERMINAL_ID:'t58'}, getResult: args => ({stdout:JSON.stringify({address:args.at(-1),state:'live'})}) });
  const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent:'owner', ...(cli ? {currentTerminalId:'t60'} : {})};
- const result = cli ? await h.cli.launchSubagent(params) : await launch(h, params);
+ const result = cli ? await h.cli.spawnSubagent(params) : await spawn(h, params);
  const expectedCaller = cli ? 't60' : 't58';
  const run = h.calls.find(a => a[0] === 'run');
  assert.equal(run[run.indexOf('--parent') + 1], 'owner');
@@ -144,13 +144,13 @@ for (const cli of [false, true]) checkpoint('launch', `explicit parent reaches l
  assert.doesNotMatch(h.prompts[0].text, /Parent session:/);
  assert.match(h.prompts[0].text, /intercom's session list/);
 });
-for (const cli of [false, true]) checkpoint('launch', `parent self is rejected before launch (cli=${cli})`, async () => {
+for (const cli of [false, true]) checkpoint('spawn', `parent self is rejected before spawn (cli=${cli})`, async () => {
  const h = harness({realResolver:true});
  const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent:'self'};
- await assert.rejects(cli ? h.cli.launchSubagent(params) : launch(h,params), /parent 'self' is no longer supported/);
+ await assert.rejects(cli ? h.cli.spawnSubagent(params) : spawn(h,params), /parent 'self' is no longer supported/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));
 });
-checkpoint('launch', 'caller resolution accepts only confirmed live identity', async () => {
+checkpoint('spawn', 'caller resolution accepts only confirmed live identity', async () => {
  const success = stdout => ({stdout:JSON.stringify(stdout)});
  const cases = [
   [{},success({address:'t58',state:'live'}),undefined,'t58'],
@@ -181,15 +181,15 @@ checkpoint('launch', 'caller resolution accepts only confirmed live identity', a
   assert.ok(h.calls.filter(a => a[0] === 'get').length <= 1, 'no fallback after invalid supplied identity');
  }
 });
-for (const cli of [false,true]) for (const parent of [undefined,'owner']) checkpoint('launch', `unresolvable caller never blocks launch (cli=${cli}, parent=${parent})`,async () => {
+for (const cli of [false,true]) for (const parent of [undefined,'owner']) checkpoint('spawn', `unresolvable caller never blocks spawn (cli=${cli}, parent=${parent})`,async () => {
  const h = harness({realResolver:true,env:{HC_TERMINAL_ID:'invalid'}});
  const params = {keep:true,mode:'interactive',name:'identity-worker',prompt:'Wait.',parent};
- const result = cli ? await h.cli.launchSubagent(params) : await launch(h,params);
+ const result = cli ? await h.cli.spawnSubagent(params) : await spawn(h,params);
  assert.equal(cli ? result.parentId : result.details.parentId,parent);
  assert.equal(cli ? result.callerTid : result.details.callerTid, undefined);
  assert.ok(h.calls.some(a => a[0] === 'run'));
 });
-checkpoint('launch', 'env command reports status and defaults without revealing values', async () => {
+checkpoint('spawn', 'env command reports status and defaults without revealing values', async () => {
  const { tools } = harness();
  const result = await tools.subagent_env.execute('', {}, undefined, undefined, {});
  assert.ok(result.content[0].text.includes('SUBAGENT_INIT_SHELL'));
@@ -309,7 +309,7 @@ checkpoint('filters', 'adopt explicitly marks an existing terminal idempotently 
  assert.equal((await h.core.listSubagents({})).records.length,1);
  assert.ok(!h.calls.some(a=>['run','attach','send','rm','kill','interrupt'].includes(a[0])));
 });
-checkpoint('filters', 'adopt parent and peer accounting follows launch parameters without mutating core relationships', async () => {
+checkpoint('filters', 'adopt parent and peer accounting follows spawn parameters without mutating core relationships', async () => {
  const records=[{address:'manual',state:'live',parent:'old-owner',labels:{custom:'unchanged'}},{address:'owner',name:'owner-name',state:'live'}];
  const h=harness({records,preserveMarkers:true});
  const params={id:'manual',parent:'owner-name',name:'adopted-worker',labels:{subagent:'false','subagent.relationship':'peer','subagent.parentId':'forged',parentId:'forged'}};
@@ -331,10 +331,10 @@ checkpoint('filters', 'adopt parent and peer accounting follows launch parameter
  assert.ok(!h.calls.some(a=>['run','attach','send','kill','rm','interrupt'].includes(a[0])));
  for (const parent of ['','self','manual']) await assert.rejects(h.core.adoptSubagent('manual',{parent}));
 });
-for (const cli of [false,true]) for (const keep of [false,true]) checkpoint('launch', `reserved marker survives forged labels and unmarked parent (cli=${cli}, keep=${keep})`,async()=>{
+for (const cli of [false,true]) for (const keep of [false,true]) checkpoint('spawn', `reserved marker survives forged labels and unmarked parent (cli=${cli}, keep=${keep})`,async()=>{
  const h=harness({records:[{address:'manual',state:'live'}],preserveMarkers:true});
  const params={keep,mode:keep?'interactive':'batch',name:'marker-worker',prompt:'Wait.',parent:'manual',labels:{subagent:'false'}};
- const result=cli?await h.cli.launchSubagent(params):await launch(h,params);
+ const result=cli?await h.cli.spawnSubagent(params):await spawn(h,params);
  assert.equal(cli?result.labels.subagent:result.details.labels.subagent,'true');
  assert.ok(h.calls.some(a=>a[0]==='label'&&a.includes('subagent=true')));
  assert.ok(!h.calls.some(a=>a[0]==='label'&&a.includes('subagent=false')));
@@ -342,77 +342,77 @@ for (const cli of [false,true]) for (const keep of [false,true]) checkpoint('lau
  assert.equal(run[run.indexOf('--parent')+1],'manual');
 });
 
-const launch = (h, params = {}) => h.tools.subagent.execute('', {mode:'interactive',name:'worker',prompt:'Wait.',...params}, undefined, undefined, {cwd:process.cwd()});
-checkpoint('launch', 'dissolve launches selected harness directly while preserving startup mode', async () => {
- const h=harness();await launch(h,{dissolve:true,harness:'custom-pi',submit:false});
+const spawn = (h, params = {}) => h.tools.subagent_spawn.execute('', {mode:'interactive',name:'worker',prompt:'Wait.',...params}, undefined, undefined, {cwd:process.cwd()});
+checkpoint('spawn', 'dissolve spawns selected harness directly while preserving startup mode', async () => {
+ const h=harness();await spawn(h,{dissolve:true,harness:'custom-pi',submit:false});
  const run=h.calls.find(a=>a[0]==='run');
  assert.ok(run);
  assert.equal(h.calls.some(a=>a[0]==='send'), false);
 });
-checkpoint('launch', 'CLI launch shares dissolve and harness executable selection', async () => {
+checkpoint('spawn', 'CLI spawn shares dissolve and harness executable selection', async () => {
  const h=harness();
- await h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi'});
+ await h.cli.spawnSubagent({keep:true,name:'cli-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi'});
  assert.ok(h.calls.find(a=>a[0]==='run'));
 });
-for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launch', `harness args reach direct launch (cli=${cli}, keep=${keep})`,async()=>{
+for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('spawn', `harness args reach direct spawn (cli=${cli}, keep=${keep})`,async()=>{
  const h=harness();const args=['--terms','["What","Not"]','two words',"a'b",''];
  const params={keep,mode:keep?'interactive':'batch',name:'argv-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',args};
- if(cli)await h.cli.launchSubagent(params);else await launch(h,params);
+ if(cli)await h.cli.spawnSubagent(params);else await spawn(h,params);
  const invocation=h.invocations[0];
  const argv=keep?invocation.args.slice(invocation.args.indexOf('custom-pi')+1):invocation.args;
  assert.deepEqual(Array.from(argv.slice(0,args.length)),args);
 });
-for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('launch', `model, thinking, and terms reach harness before args (cli=${cli}, keep=${keep})`,async()=>{
+for(const cli of [false,true]) for(const keep of [false,true]) checkpoint('spawn', `model, thinking, and terms reach harness before args (cli=${cli}, keep=${keep})`,async()=>{
  const h=harness();
  const params={keep,mode:keep?'interactive':'batch',name:'model-worker',prompt:'Wait.',dissolve:true,harness:'custom-pi',model:'opencode-go/gemini-4-argon',thinking:'high',terms:['What','Two words'],args:['--extra','1']};
- if(cli)await h.cli.launchSubagent(params);else await launch(h,params);
+ if(cli)await h.cli.spawnSubagent(params);else await spawn(h,params);
  const invocation=h.invocations[0];
  const argv=keep?invocation.args.slice(invocation.args.indexOf('custom-pi')+1):invocation.args;
  const expected=['--model','opencode-go/gemini-4-argon','--thinking','high','--terms','["What","Two words"]','--extra','1'];
  assert.deepEqual(Array.from(argv.slice(0,expected.length)),expected);
 });
-checkpoint('launch', 'invalid CLI shell/harness options fail before launch', async () => {
+checkpoint('spawn', 'invalid CLI shell/harness options fail before spawn', async () => {
  for(const params of [{dissolve:true,init:[' ']},{harness:' '},{model:' '},{thinking:'turbo'},{terms:[' ']}]) {
-  const h=harness();await assert.rejects(h.cli.launchSubagent({keep:true,name:'cli-worker',prompt:'Wait.',...params}));
+  const h=harness();await assert.rejects(h.cli.spawnSubagent({keep:true,name:'cli-worker',prompt:'Wait.',...params}));
   assert.equal(h.calls.length,0);
  }
 });
-checkpoint('launch', 'invalid shell/harness options fail before launch', async () => {
+checkpoint('spawn', 'invalid shell/harness options fail before spawn', async () => {
  for(const params of [{dissolve:true,bootstrap:[' ']},{harness:' '},{model:' '},{thinking:'turbo'},{terms:[' ']}]) {
-  const h=harness();await assert.rejects(launch(h,params));
+  const h=harness();await assert.rejects(spawn(h,params));
   assert.equal(h.calls.length,0);
  }
 });
 
 checkpoint('presentation', 'existing cwd space: new tab through space label, not current-tab placement', async () => {
- const h = harness(); await launch(h);
+ const h = harness(); await spawn(h);
  assert.ok(h.calls.some(a => a[0] === 'label' && a.includes('herdr.space=space-1') && a.includes('herdr.tab=')));
  assert.ok(!h.calls.some(a => a[1] === 'space.new'));
  assert.ok(!h.calls.some(a => a[1] === 'pane.focus' || a[1] === 'space.select' || a[1] === 'tab.select'));
 });
 checkpoint('presentation', 'missing cwd space: create it, verify worker pane, remove only our placeholder tab', async () => {
- const h = harness({noSpace:true}); await launch(h);
+ const h = harness({noSpace:true}); await spawn(h);
  const created = h.calls.find(a => a[1] === 'space.new');
  assert.equal(JSON.parse(created[2]).folder, process.cwd());
  assert.equal(JSON.parse(created[2]).focus, false);
  assert.ok(!h.calls.some(a => a[1] === 'pane.focus' || a[1] === 'space.select' || a[1] === 'tab.select'));
  assert.ok(h.calls.some(a => a[1] === 'tab.close' && a.includes('bootstrap-tab')));
 });
-checkpoint('presentation', 'explicit background: core launch but no App presentation', async () => {
- const h = harness(); await launch(h,{background:true});
+checkpoint('presentation', 'explicit background: core spawn but no App presentation', async () => {
+ const h = harness(); await spawn(h,{background:true});
  assert.ok(!h.calls.some(a => a[1] === 'pane.focus' || a[1] === 'space.new' || a.includes('herdr.space=space-1')));
 });
 checkpoint('presentation', 'missing window fails before spawning', async () => {
- const h = harness({appMissing:true}); await assert.rejects(launch(h), /window unavailable/);
+ const h = harness({appMissing:true}); await assert.rejects(spawn(h), /window unavailable/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));
 });
-checkpoint('presentation', 'unconfirmed pane is an error, not a successful visible launch', async () => {
- const h = harness({missingPane:true}); await assert.rejects(launch(h), /did not confirm its pane/);
+checkpoint('presentation', 'unconfirmed pane is an error, not a successful visible spawn', async () => {
+ const h = harness({missingPane:true}); await assert.rejects(spawn(h), /did not confirm its pane/);
  assert.ok(!h.calls.some(a => a[0] === 'keys'));
 });
-checkpoint('launch', 'occupied cwd: no capacity limit, another agent still launches', async () => {
+checkpoint('spawn', 'occupied cwd: no capacity limit, another agent still spawns', async () => {
  const h = harness({records:[{address:'t1',name:'existing',state:'live',cwd:process.cwd(),argv:['pi']}]});
- await launch(h);
+ await spawn(h);
  assert.ok(h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('workspace', 'cwd normalization is shared by space reuse and list output', async () => {
@@ -422,22 +422,22 @@ checkpoint('workspace', 'cwd normalization is shared by space reuse and list out
  const listed=await occupied.core.listSubagents({});
  assert.equal(listed.records[0].cwd,require('node:path').resolve(cwd));
  const reusable=harness({spaceFolder:variant});
- await launch(reusable);
+ await spawn(reusable);
  assert.ok(!reusable.calls.some(a=>a[1]==='space.new'));
 });
 checkpoint('prompt', 'submit omitted defaults to native Pi submission', async () => {
- const h = harness(); await launch(h);
+ const h = harness(); await spawn(h);
  assert.ok(h.calls.some(a => a[0] === 'run'));
  assert.ok(h.result ?? true);
 });
 checkpoint('prompt', 'submit false stages identical text without Enter', async () => {
  const h = harness();
- await launch(h, {submit:false,prompt:'Last modified file?'});
+ await spawn(h, {submit:false,prompt:'Last modified file?'});
  assert.ok(h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('prompt', 'no prompt with submit false opens an empty standby editor', async () => {
  for (const prompt of [undefined, '', '   ']) {
-  const h = harness(); await launch(h, {submit:false,prompt});
+  const h = harness(); await spawn(h, {submit:false,prompt});
   assert.ok(h.calls.some(a => a[0] === 'run'));
  }
 });
@@ -445,17 +445,17 @@ checkpoint('prompt', 'submission requires a nonblank prompt even for persistent 
  for (const submit of [undefined, true]) {
   for (const prompt of [undefined, '', '   ']) {
    const h = harness();
-   await assert.rejects(launch(h, {submit,prompt}), /requires a prompt when submitting/);
+   await assert.rejects(spawn(h, {submit,prompt}), /requires a prompt when submitting/);
    assert.equal(h.calls.length, 0);
   }
  }
 });
 checkpoint('prompt', 'submit false requires a persistent worker', async () => {
- const h = harness(); await assert.rejects(launch(h,{mode:'batch',submit:false}), /requires interactive mode/);
+ const h = harness(); await assert.rejects(spawn(h,{mode:'batch',submit:false}), /requires interactive mode/);
  assert.ok(!h.calls.some(a => a[0] === 'run'));
 });
 checkpoint('prompt', 'visible one-shot is registered in core and presented', async () => {
- const h=harness(); const result=await launch(h,{mode:'batch'});
+ const h=harness(); const result=await spawn(h,{mode:'batch'});
  assert.equal(result.details.terminalId,'new-agent');
  assert.equal(result.content[0].text,'one-shot result');
  assert.ok(h.calls.some(a=>a[0]==='label' && a.includes('herdr.space=space-1')));

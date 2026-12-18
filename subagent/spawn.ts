@@ -10,7 +10,7 @@ import { prependDubbed, withInit } from "./init.ts";
 import { buildHarnessArgs, resolveHarness, type ThinkingLevel, validateShellOptions } from "./harness.ts";
 import { waitForStartupAck } from "./startup-ack.ts";
 
-export type LaunchOptions = {
+export type SpawnOptions = {
  parent?: string; name?: string; cwd?: string; prompt?: string;
  submit?: boolean; keep?: boolean; background?: boolean; labels?: Record<string, string>;
  piBinary?: string; harness?: string; model?: string; thinking?: ThinkingLevel; terms?: string[]; args?: string[]; dissolve?: boolean; currentTerminalId?: string; init?: string[]; dubbed?: string[]; noProfile?: boolean;
@@ -37,18 +37,18 @@ async function waitForPiReady(address: string, cwd: string): Promise<void> {
   const record = await hc(["get", "--json", address], cwd);
   if (record.state === "finished") throw new Error(`Worker ${address} exited before Pi became ready.`);
   if (record.status?.app === "pi" && ["idle", "done"].includes(record.status.state)) return;
-  if (Date.now() - started >= 30_000) throw new Error(`Worker ${address} did not become ready. Do not launch a duplicate.`);
+  if (Date.now() - started >= 30_000) throw new Error(`Worker ${address} did not become ready. Do not spawn a duplicate.`);
   await new Promise(resolve => setTimeout(resolve, 100));
  }
 }
 
-export async function launchSubagent(input: LaunchOptions) {
+export async function spawnSubagent(input: SpawnOptions) {
  input = { ...input, init: prependDubbed(input.init, input.dubbed), args: buildHarnessArgs(input) };
  const readySend = Boolean(input.keep && input.submit !== false);
  validateShellOptions(input.dissolve, input.init);
  const pi = resolveHarness(input.harness, input.piBinary);
  if (input.submit === false && !input.keep) throw new Error("submit=false requires interactive mode.");
- if (input.submit !== false && !input.prompt?.trim()) throw new Error("launch requires a prompt when submitting.");
+ if (input.submit !== false && !input.prompt?.trim()) throw new Error("spawn requires a prompt when submitting.");
  if (input.parent !== undefined && !input.parent.trim()) throw new Error("parent must be a terminal reference; omit it for a peer.");
  if (input.parent?.trim() === "self") throw new Error("parent 'self' is no longer supported; omit --parent for a peer or pass the caller's tid explicitly, e.g. --parent t13x.");
  if (input.init?.some(command => !command.trim())) throw new Error("init commands must not be blank.");
@@ -57,14 +57,14 @@ export async function launchSubagent(input: LaunchOptions) {
  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) throw new Error("Agent name must match ^[a-z][a-z0-9_-]{0,31}$.");
  const parentId = input.parent === undefined ? undefined
   : (await resolveTerminalRecord(input.parent.trim())).address;
- // Best-effort caller identity for reporting: never block a launch on it.
+ // Best-effort caller identity for reporting: never block a spawn on it.
  let callerTid: string | undefined;
  try { callerTid = await resolveCurrentTerminalAddress(input.currentTerminalId); } catch { callerTid = undefined; }
  const labels: Record<string, string> = { ...input.labels, ...ownershipLabels(parentId) };
  for (const key of ["parentId", "subagent.parentId", "herdr.space", "herdr.tab"]) delete labels[key];
  return await withStationLock(cwd, async () => {
   if (!input.background) await requireHerdrWindow();
-  const folder = await mkdtemp(path.join(os.tmpdir(), "subagent-launch-"));
+  const folder = await mkdtemp(path.join(os.tmpdir(), "subagent-spawn-"));
   const promptFile = path.join(folder, "prompt.md");
   const gateFile = path.join(folder, "presented.ready");
   const initOptions = { noProfile: input.noProfile, gateFile, keep: Boolean(input.keep), dissolve: input.dissolve };
@@ -101,9 +101,9 @@ child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultFil
     argv = ["node", runner];
    }
    const args = [...base, ...argv];
-   const launched = await hc(args, cwd);
-   if (!launched.address) throw new Error("hc did not return a terminal address.");
-   terminalId = launched.address;
+   const spawned = await hc(args, cwd);
+   if (!spawned.address) throw new Error("hc did not return a terminal address.");
+   terminalId = spawned.address;
    await hc(["label", terminalId!, ...Object.entries({ ...labels, "subagent.name": name, "subagent.mode": input.keep ? "keep" : "print", ...(parentId ? { "subagent.parentId": parentId } : {}) }).map(([key, value]) => `${key}=${value}`)], cwd);
    if (!input.background) await presentTerminal(terminalId!, cwd);
    // Presentation (including the initial tab name) is complete before init runs.
@@ -124,11 +124,11 @@ child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultFil
     }
    }
    await rm(folder, { recursive: true, force: true });
-   return { id: terminalId!, name, state: input.keep ? "running" : output.exitCode === 0 && !output.signal ? "finished" : "failed", mode: input.keep ? "keep" : "print", keep: Boolean(input.keep), background: Boolean(input.background), visible: !input.background, parentId, callerTid, cwd, displayCwd: formatDisplayPath(cwd), labels, launch: { command: process.env.HERDR_HC_BINARY || "hc", args }, ...output };
+   return { id: terminalId!, name, state: input.keep ? "running" : output.exitCode === 0 && !output.signal ? "finished" : "failed", mode: input.keep ? "keep" : "print", keep: Boolean(input.keep), background: Boolean(input.background), visible: !input.background, parentId, callerTid, cwd, displayCwd: formatDisplayPath(cwd), labels, spawn: { command: process.env.HERDR_HC_BINARY || "hc", args }, ...output };
   } catch (error) {
-   // A launched worker may still need its files; do not remove them or launch a duplicate.
+   // A spawned worker may still need its files; do not remove them or spawn a duplicate.
    if (!terminalId) await rm(folder, { recursive: true, force: true });
-   throw new Error(`${error instanceof Error ? error.message : String(error)}${terminalId ? ` Terminal: ${terminalId}; startup files: ${folder}. Do not launch a duplicate.` : ""}`);
+   throw new Error(`${error instanceof Error ? error.message : String(error)}${terminalId ? ` Terminal: ${terminalId}; startup files: ${folder}. Do not spawn a duplicate.` : ""}`);
   }
  });
 }

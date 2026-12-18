@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { publishStartupAck } from "./startup-ack.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-// Loaded only by workers launched with the subagent tool. Text goes through Pi,
+// Loaded only by workers spawned with the subagent_spawn tool. Text goes through Pi,
 // not a terminal key-name parser, preserving Unicode, punctuation and newlines.
 export default function startupPrompt(pi: ExtensionAPI) {
  pi.registerFlag("subagent-prompt-file", { type: "string", description: "Internal startup prompt file." });

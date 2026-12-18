@@ -335,9 +335,9 @@ async function spawnInteractiveKeepSubagent(input: {
 	const piIndex = args.indexOf("--extension") - 1;
 	const gateFile = path.join(tempDir, "presented.ready");
 	const invocation = await withInit({ command: resolveHarness(input.harness), args: [...(input.args ?? []), ...args.slice(piIndex + 1)] }, input.init, tempDir, { noProfile: input.noProfile, gateFile, keep: true, dissolve: input.dissolve });
-	const launchArgs = [...args.slice(0, piIndex), invocation.command, ...invocation.args];
+	const spawnArgs = [...args.slice(0, piIndex), invocation.command, ...invocation.args];
 	return await new Promise((resolve, reject) => {
-		const child = spawn(command, launchArgs, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(command, spawnArgs, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		child.stdout?.on("data", (chunk: Buffer | string) => {
@@ -371,7 +371,7 @@ async function spawnInteractiveKeepSubagent(input: {
 				resolve({
 					address: parsed.address,
 					command,
-					args: [...launchArgs],
+					args: [...spawnArgs],
 					code: 0,
 					stdout,
 					stderr,
@@ -428,7 +428,7 @@ async function runPrintSubagent(options: {
 	labels?: Record<string, string>;
 	background?: boolean;
 	parentId?: string;
-}): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null; terminalId?: string; launch: { command: string; args: string[] } }> {
+}): Promise<{ stdout: string; stderr: string; exitCode: number | null; signal: NodeJS.Signals | null; terminalId?: string; spawn: { command: string; args: string[] } }> {
 	const tempDir = await mkdtemp(path.join(os.tmpdir(), "subagent-child-"));
 	const promptPath = path.join(tempDir, "prompt.md");
 	const labelLines = Object.entries(options.labels ?? {}).map(([key, value]) => `${key}: ${value}`);
@@ -458,21 +458,21 @@ let stdout='',stderr=''; child.stdout.on('data',c=>{stdout+=c;process.stdout.wri
 child.on('error',e=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({stdout,stderr:String(e),exitCode:1,signal:null}));process.exitCode=1});
 child.on('close',(exitCode,signal)=>{fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({stdout,stderr,exitCode,signal}));process.exitCode=exitCode||0});`);
 			const args = ["run", "--json", "--bg", "--keep", "--outlive-parent", ...(options.parentId ? ["--parent", options.parentId] : ["--no-parent"]), "--name", options.name, "--cwd", options.cwd, process.execPath, runnerPath];
-			const launched = await runHcJson<{ address: string }>(args);
-			await labelTerminal(launched.address, { ...options.labels, ...ownershipLabels(options.parentId), "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
-			if (!options.background) await presentTerminal(launched.address, options.cwd);
+			const spawned = await runHcJson<{ address: string }>(args);
+			await labelTerminal(spawned.address, { ...options.labels, ...ownershipLabels(options.parentId), "subagent.name": options.name, "subagent.mode": "print", ...(options.parentId ? { "subagent.parentId": options.parentId } : {}) });
+			if (!options.background) await presentTerminal(spawned.address, options.cwd);
 			await writeFile(gateFile, "ready", { mode: 0o600 });
 			let output;
 			for (;;) {
 				try { output = JSON.parse(await readFile(resultPath, "utf8")); break; }
 				catch (error) {
 					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-					const record = await getTerminalRecord(launched.address);
-					if (record.state === "finished") throw new Error(`Worker ${launched.address} exited without a result.`);
+					const record = await getTerminalRecord(spawned.address);
+					if (record.state === "finished") throw new Error(`Worker ${spawned.address} exited without a result.`);
 					await new Promise(resolve => setTimeout(resolve, 100));
 				}
 			}
-			return { ...output, terminalId: launched.address, launch: { command: "hc", args } };
+			return { ...output, terminalId: spawned.address, spawn: { command: "hc", args } };
 		}
 
 	} finally {
@@ -681,28 +681,28 @@ export default function (pi: ExtensionAPI) {
 	if (process.env[SUBAGENT_CHILD_ENV] === "1") return;
 
 	pi.registerTool({
-		name: "subagent",
-		label: "Subagent",
+		name: "subagent_spawn",
+		label: "Subagent Spawn",
 		executionMode: "sequential",
-		description: "Launch an independent peer by default, or an owned child with an explicit parent, in Herdr App.",
-		promptSnippet: "Launch a delegated Subagent for a one-shot (batch) or interactive task.",
+		description: "Spawn an independent peer by default, or an owned child with an explicit parent, in Herdr App.",
+		promptSnippet: "Spawn a delegated Subagent for a one-shot (batch) or interactive task.",
 		promptGuidelines: [
-			"Omit subagent parent for an independent peer; pass your own terminal tid explicitly for an owned child.",
-			"Use subagent with mode=\"batch\" for disposable one-shot work that returns output.",
-			"Use subagent with mode=\"interactive\" (the default) when the work must remain inspectable in Herdr App and coordinate over pi-intercom.",
+			"Omit subagent_spawn parent for an independent peer; pass your own terminal tid explicitly for an owned child.",
+			"Use subagent_spawn with mode=\"batch\" for disposable one-shot work that returns output.",
+			"Use subagent_spawn with mode=\"interactive\" (the default) when the work must remain inspectable in Herdr App and coordinate over pi-intercom.",
 			"Use subagent_agent with self=true to identify your own session before using interrupt, kill, or rm.",
-			"Use subagent with background=true when the child should not be presented in Herdr App.",
-			"Use subagent to run work in Herdr App, not the herdr CLI/TUI.",
+			"Use subagent_spawn with background=true when the child should not be presented in Herdr App.",
+			"Use subagent_spawn to run work in Herdr App, not the herdr CLI/TUI.",
 		],
 		parameters: Type.Object({
 			parent: Type.Optional(Type.String({ description: "Owner Herdr terminal address/name (not a Pi session ID). Omit for an unowned peer." })),
 			name: Type.Optional(Type.String({ description: "Optional stable display name." })),
 			cwd: Type.Optional(Type.String({ description: "Working directory for the child subagent." })),
 			prompt: Type.Optional(Type.String({ description: "Initial task prompt. Required when submit is true (the default); omit with submit=false for an empty standby agent." })),
-			bootstrap: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops launch; environment and cwd changes carry into Pi." })),
+			bootstrap: Type.Optional(Type.Array(Type.String({ description: "Command to run before Pi." }), { description: "Ordered commands after tab presentation, before Pi, in one shell: PowerShell with profiles on Windows, sh elsewhere. Failure stops the spawn; environment and cwd changes carry into Pi." })),
 			tabname: Type.Optional(Type.Array(Type.String(), { description: "Names shown on the Herdr tab." })),
 			submit: Type.Optional(Type.Boolean({ description: "Submit the prompt immediately (press Enter). Defaults to true. False stages it in the editor without acting and requires interactive mode." })),
-			dissolve: Type.Optional(Type.Boolean({ description: "Leave no shell open after Pi exits. With bootstrap, run setup first in the same shell; otherwise launch Pi directly. Defaults to false." })),
+			dissolve: Type.Optional(Type.Boolean({ description: "Leave no shell open after Pi exits. With bootstrap, run setup first in the same shell; otherwise spawn Pi directly. Defaults to false." })),
 			model: Type.Optional(Type.String({ description: "Model pattern or ID for the Pi harness (for example, provider/id or id)." })),
 			thinking: Type.Optional(Type.Union(THINKING_LEVELS.map(level => Type.Literal(level)), { description: "Thinking level for the Pi harness: off, minimal, low, medium, high, xhigh, or max." })),
 			terms: Type.Optional(Type.Array(Type.String(), { description: "Notebook term names to preload via nt bootstrap (--terms). Omitted or empty adds nothing." })),
@@ -710,11 +710,11 @@ export default function (pi: ExtensionAPI) {
 			harness: Type.Optional(Type.String({ description: "Pi-compatible executable name or path. Defaults to SUBAGENT_PI_BINARY or pi; not an arbitrary agent protocol." })),
 			noProfile: Type.Optional(Type.Boolean({ description: "Skip PowerShell profiles for bootstrap commands; profiles load by default on Windows." })),
 			mode: Type.Optional(Type.Union([Type.Literal("interactive"), Type.Literal("batch")], { description: "Interactive (the default) keeps the subagent session around after the task finishes; batch runs one-shot and returns output." })),
-			background: Type.Optional(Type.Boolean({ description: "Launch without Herdr-visible presentation. Defaults to false." })),
+			background: Type.Optional(Type.Boolean({ description: "Spawn without Herdr-visible presentation. Defaults to false." })),
 			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata for Herdr App. subagent=true is reserved and cannot be overridden." }))),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			if (signal?.aborted) throw new Error("Subagent launch was aborted.");
+			if (signal?.aborted) throw new Error("Subagent spawn was aborted.");
 			const bootstrap = prependDubbed(params.bootstrap, params.tabname);
 			const keep = (params.mode ?? "interactive") !== "batch";
 			params = { ...params, args: buildHarnessArgs(params) };
@@ -734,7 +734,7 @@ export default function (pi: ExtensionAPI) {
 			const name = params.name?.trim() || makeDisplayName(params.prompt ?? "subagent");
 			const parentId = params.parent === undefined ? undefined
 				: (await resolveTerminalRecord(params.parent.trim())).address;
-			// Best-effort caller identity for reporting: never block a launch on it.
+			// Best-effort caller identity for reporting: never block a spawn on it.
 			let callerTid: string | undefined;
 			try { callerTid = await resolveCurrentTerminalAddress(); } catch { callerTid = undefined; }
 			const labels: Record<string, string> = { ...(params.labels ?? {}), ...ownershipLabels(parentId) };
@@ -761,7 +761,7 @@ export default function (pi: ExtensionAPI) {
 				});
 
 				onUpdate?.({
-					content: [{ type: "text", text: background ? `Launched background interactive subagent ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}.` : `Launched interactive subagent ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) in Herdr App at ${formatDisplayPath(cwd) ?? cwd}.` }],
+					content: [{ type: "text", text: background ? `Spawned background interactive subagent ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}.` : `Spawned interactive subagent ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) in Herdr App at ${formatDisplayPath(cwd) ?? cwd}.` }],
 					details: {
 						id: name,
 						name,
@@ -777,7 +777,7 @@ export default function (pi: ExtensionAPI) {
 						sessionId: result.address,
 						terminalId: result.address,
 						labels,
-						launch: { command: result.command, args: result.args },
+						spawn: { command: result.command, args: result.args },
 						command: result.command,
 						args: result.args,
 						code: result.code,
@@ -787,7 +787,7 @@ export default function (pi: ExtensionAPI) {
 				});
 
 				return {
-					content: [{ type: "text", text: background ? `Background interactive subagent launched: ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}` : `Interactive subagent launched: ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}` }],
+					content: [{ type: "text", text: background ? `Background interactive subagent spawned: ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}` : `Interactive subagent spawned: ${name} (tid ${result.address}, caller tid ${callerTid ?? "unknown"}) at ${formatDisplayPath(cwd) ?? cwd}` }],
 					details: {
 						id: name,
 						name,
@@ -803,7 +803,7 @@ export default function (pi: ExtensionAPI) {
 						sessionId: result.address,
 						terminalId: result.address,
 						labels,
-						launch: { command: result.command, args: result.args },
+						spawn: { command: result.command, args: result.args },
 						command: result.command,
 						args: result.args,
 						code: result.code,
@@ -847,7 +847,7 @@ export default function (pi: ExtensionAPI) {
 					cwd,
 					displayCwd: formatDisplayPath(cwd),
 					labels,
-					launch: { command: outputState.launch.command, args: outputState.launch.args },
+					spawn: { command: outputState.spawn.command, args: outputState.spawn.args },
 					exitCode: outputState.exitCode,
 					signal: outputState.signal,
 					stderr: stderr || undefined,
@@ -861,10 +861,10 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "subagent_adopt",
 		label: "Subagent Adopt",
-		description: "Adopt an existing terminal into subagent accounting. Like launch, omitted parent means peer; explicit parent means owned child. Idempotent; does not launch, attach, or change the running process or core parent. Visual nesting requires the compatible App ownership adapter.",
+		description: "Adopt an existing terminal into subagent accounting. Like spawn, omitted parent means peer; explicit parent means owned child. Idempotent; does not spawn, attach, or change the running process or core parent. Visual nesting requires the compatible App ownership adapter.",
 		parameters: Type.Object({
 			id: Type.String({ description: "Existing terminal address/name to adopt, including an unmarked terminal." }),
-			parent: Type.Optional(Type.String({ description: "Owner Herdr terminal address/name. Omit for an independent peer, as in launch." })),
+			parent: Type.Optional(Type.String({ description: "Owner Herdr terminal address/name. Omit for an independent peer, as in spawn." })),
 			name: Type.Optional(Type.String({ description: "Stable subagent name for accounting; otherwise preserve the existing name." })),
 			labels: Type.Optional(Type.Record(Type.String(), Type.String({ description: "Bookkeeping metadata; marker and relationship labels are reserved." }))),
 		}),
