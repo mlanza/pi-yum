@@ -15,7 +15,7 @@ function harness(flags = { 'baton-tokens': '60000' }, initialUsage = { tokens: 4
   writeFileSync(config, flags.toml ?? `idle = ${Number(flags['baton-idle'] ?? 30)}\n[warn]\n` +
     (percent ? `percent = ${percent * .9}\n` : '') + (tokens ? `tokens = ${tokens * .9}\n` : '') +
     '[interrupt]\n' + (percent ? `percent = ${percent * .95}\n` : '') + (tokens ? `tokens = ${tokens * .95}\n` : ''));
-  const events = new Map(), timers = new Map(), sent = [], notices = [], shortcuts = new Map(), entries = [];
+  const events = new Map(), timers = new Map(), sent = [], notices = [], messages = [], shortcuts = new Map(), entries = [];
   let id = 0, raw, busy = false, editor = '', usage = initialUsage;
   const ctx = {
     isIdle: () => !busy, hasPendingMessages: () => false,
@@ -31,11 +31,12 @@ function harness(flags = { 'baton-tokens': '60000' }, initialUsage = { tokens: 4
     appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }),
     on: (name, handler) => events.set(name, handler),
     sendUserMessage: (...args) => sent.push(args),
+    sendMessage: (...args) => messages.push(args),
   }, { config: loadBatonConfig(config, process.cwd(), fixtureDir), setTimer: (fn, ms) => { timers.set(++id, { fn, ms }); return id; }, clearTimer: id => timers.delete(id) });
   const emit = (name, event = {}) => events.get(name)?.(event, ctx);
   const tick = () => { const [key, timer] = timers.entries().next().value; timers.delete(key); timer.fn(); return timer.ms; };
   emit('session_start');
-  return { emit, tick, timers, sent, notices, ctx, disable: () => idleBaton.disable(ctx), enable: () => idleBaton.enable(ctx), raw: data => raw(data),
+  return { emit, tick, timers, sent, notices, messages, ctx, disable: () => idleBaton.disable(ctx), enable: () => idleBaton.enable(ctx), raw: data => raw(data),
     shortcut: key => shortcuts.get(key)(ctx),
     set busy(value) { busy = value; }, set editor(value) { editor = value; }, set usage(value) { usage = value; } };
 }
@@ -82,11 +83,48 @@ test('idle warning, visible completed summary, then command dispatch', () => {
 test('startup warning describes idle time and only configured triggers', () => {
   assert.equal(harness({}).notices.length, 0);
   const tokens = harness().notices[0];
-  assert.equal(tokens, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 54000 tokens.');
+  assert.equal(tokens, '⚠️ The baton will automatically pass context at > 54000 tokens after about 30 seconds of idleness.');
   const percent = harness({ 'baton-percent': '60', 'baton-idle': '5' }).notices[0];
-  assert.equal(percent, '⚠️ Baton will pass automatically after about 5 seconds of idleness if context > 54%.');
+  assert.equal(percent, '⚠️ The baton will automatically pass context at > 54% after about 5 seconds of idleness.');
   const both = harness({ 'baton-percent': '60', 'baton-tokens': '60000' }).notices[0];
-  assert.equal(both, '⚠️ Baton will pass automatically after about 30 seconds of idleness if context > 54% or > 54000 tokens.');
+  assert.equal(both, '⚠️ The baton will automatically pass context at > 54% or > 54000 tokens after about 30 seconds of idleness.');
+});
+
+test('warning posts one visible message naming the exceeded threshold', () => {
+  const h = harness();
+  const warnTokens = Number('60000') * .9; // harness writes warn tokens as 90% of the flag value
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  h.usage = { tokens: 57000, percent: 57 };
+  assert.equal(h.tick(), 30000);
+  assert.equal(h.messages.length, 1);
+  assert.deepEqual(h.messages[0][0], {
+    customType: 'baton-warning',
+    display: true,
+    content: `⚠️ Context warning: exceeded the ${warnTokens.toLocaleString('en-US')} tokens warn threshold.`,
+  });
+  assert.deepEqual(h.messages[0][1], { triggerTurn: false });
+  // The same crossing does not announce twice.
+  h.editor = 'typing';
+  h.tick();
+  h.editor = '';
+  h.tick();
+  assert.equal(h.messages.length, 1);
+});
+
+test('warning message names a percent threshold', () => {
+  const h = harness({ 'baton-percent': '60' }, { percent: 40, tokens: 1000 });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  h.usage = { percent: 55, tokens: 1000 };
+  h.tick();
+  assert.equal(h.messages[0][0].content, '⚠️ Context warning: exceeded the 54% warn threshold.');
+});
+
+test('warning message names both exceeded thresholds', () => {
+  const h = harness({ 'baton-percent': '60', 'baton-tokens': '60000' }, { percent: 40, tokens: 40000 });
+  h.emit('input', { source: 'interactive' }); h.emit('agent_settled');
+  h.usage = { percent: 55, tokens: 55000 };
+  h.tick();
+  assert.equal(h.messages[0][0].content, '⚠️ Context warning: exceeded the 54% and 54,000 tokens warn threshold.');
 });
 
 test('interrupt margin skips the idle wait and starts the warning immediately', () => {

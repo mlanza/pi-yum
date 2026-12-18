@@ -2,7 +2,7 @@
 export function installIdleBaton(pi, { config = { idle: 30, warn: { enabled: true }, interrupt: { enabled: true } }, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
 
   let ctx, timer, unsubscribe, armed = false, phase = 'idle', generation = 0;
-  let idleSeconds = 30, percent, tokens, hardPercent, hardTokens, summary, summaryFailed = false, disabled = false;
+  let idleSeconds = 30, percent, tokens, hardPercent, hardTokens, summary, summaryFailed = false, disabled = false, warnAnnounced = false;
   function setDisabled(context = ctx, value) {
     ctx = context;
     const summarizing = phase === 'summary';
@@ -65,10 +65,25 @@ export function installIdleBaton(pi, { config = { idle: 30, warn: { enabled: tru
     }
     ctx?.abort?.();
   }
+  function announceWarning() {
+    if (warnAnnounced) return;
+    warnAnnounced = true;
+    const current = usage();
+    const exceeded = [
+      percent !== undefined && exceeds(percent, current?.percent) ? `${percent}%` : undefined,
+      tokens !== undefined && exceeds(tokens, current?.tokens) ? `${tokens.toLocaleString('en-US')} tokens` : undefined,
+    ].filter(Boolean);
+    pi.sendMessage({
+      customType: 'baton-warning',
+      display: true,
+      content: `⚠️ Context warning: exceeded the ${exceeded.join(' and ')} warn threshold.`,
+    }, { triggerTurn: false });
+  }
   function beginWarning() {
     clear();
     if (!armed || phase !== 'idle') return;
     phase = 'warning';
+    announceWarning();
     ctx.ui.notify('Passing baton in 10 seconds.  Press Esc to cancel, /baton:disable to disable.', 'warning');
     const current = generation;
     timer = setTimer(() => {
@@ -87,6 +102,7 @@ export function installIdleBaton(pi, { config = { idle: 30, warn: { enabled: tru
     if (!armed || !ready()) { schedule(); return; }
     if (hardExceeded()) { hardStop(); return; }
     if (softExceeded()) { beginWarning(); return; }
+    warnAnnounced = false;
     schedule();
   }
   pi.on('session_start', (_event, context) => {
@@ -104,17 +120,18 @@ export function installIdleBaton(pi, { config = { idle: 30, warn: { enabled: tru
       tokens = config.warn.enabled ? config.warn.tokens : undefined;
       hardPercent = config.interrupt.enabled ? config.interrupt.percent : undefined;
       hardTokens = config.interrupt.enabled ? config.interrupt.tokens : undefined;
+      warnAnnounced = false;
     } catch (error) { percent = tokens = hardPercent = hardTokens = undefined; ctx.ui.notify(`Invalid baton config: ${error.message}`, 'error'); }
     if (!disabled && (percent !== undefined || tokens !== undefined)) {
       const triggers = [
         percent === undefined ? undefined : `> ${percent}%`,
         tokens === undefined ? undefined : `> ${tokens} tokens`,
       ].filter(Boolean).join(' or ');
-      ctx.ui.notify(`⚠️ Baton will pass automatically after about ${idleSeconds} seconds of idleness if context ${triggers}.`, 'info');
+      ctx.ui.notify(`⚠️ The baton will automatically pass context at ${triggers} after about ${idleSeconds} seconds of idleness.`, 'info');
     }
     if (!disabled && (hardPercent !== undefined || hardTokens !== undefined)) {
       const limits = [hardPercent === undefined ? undefined : `> ${hardPercent}%`, hardTokens === undefined ? undefined : `> ${hardTokens} tokens`].filter(Boolean).join(' or ');
-      ctx.ui.notify(`⚠️ Automatic baton will hard stop if context ${limits}.`, 'info');
+      ctx.ui.notify(`⚠️ The baton will automatically hard stop at ${limits}.`, 'info');
     }
     // No watching until an actual human prompt. Raw typing cancels a grace period;
     // only a submitted human input event rearms it.
@@ -158,7 +175,11 @@ export function installIdleBaton(pi, { config = { idle: 30, warn: { enabled: tru
       if (pass) pi.sendUserMessage('/baton -m submit Continue from this handoff. Resume any outstanding work; if nothing remains or human input is required, briefly report the status and wait.', { expandPromptTemplates: true });
       return;
     }
-    if (armed) { if (hardExceeded()) { ignoreNextAbortedSettle = true; hardStop(); return; } if (softExceeded()) { beginWarning(); return; } }
+    if (armed) {
+      if (hardExceeded()) { ignoreNextAbortedSettle = true; hardStop(); return; }
+      if (softExceeded()) { beginWarning(); return; }
+      warnAnnounced = false;
+    }
     schedule();
   });
   return { disable, enable };
