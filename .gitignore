@@ -3,9 +3,8 @@ node_modules
 *.jsonl
 notepad.md
 .tmp
-
+.ntabout
 .env
 .env.*
-
 .work/
 node_modules/
